@@ -5,7 +5,6 @@ import {getCoinGeckoCoreData} from "@/lib/coingecko";
 import {getHolderChart} from "@/lib/coingecko/holders";
 import {getPoolTrades} from "@/lib/coingecko/trades";
 import {getCategoryBenchmark} from "@/lib/coingecko/discovery";
-import {cgGet} from "@/lib/coingecko/client";
 export const runtime="nodejs";
 async function check(endpoint:string,fn:()=>Promise<unknown>){
   try{const value=await fn();return {endpoint,status:"success",sampleCount:Array.isArray((value as any)?.data)?(value as any).data.length:undefined};}
@@ -33,10 +32,11 @@ export async function POST(request:NextRequest){
     if(market?.coingeckoId)checks.push(await check(`/coins/${market.coingeckoId} + /coins/markets?category=...`,()=>getCategoryBenchmark(market.coingeckoId,market.priceChange24hPct)));
     if(wallet){
       if(new PublicKey(wallet).toBase58()!==wallet)throw new Error("Wallet must be a canonical Solana public key.");
-      checks.push(await check("/onchain/wallets/{address}/balances?networks=solana",()=>cgGet(`/onchain/wallets/${encodeURIComponent(wallet)}/balances`,{networks:"solana",per_page:"100"})));
-      checks.push(await check("/onchain/networks/solana/wallets/{address}/transfers",()=>cgGet(`/onchain/networks/solana/wallets/${encodeURIComponent(wallet)}/transfers`,{per_page:"300"})));
-      checks.push(await check("/onchain/networks/solana/wallets/{address}/trades",()=>cgGet(`/onchain/networks/solana/wallets/${encodeURIComponent(wallet)}/trades`,{per_page:"300",include_anomalous:"true"})));
-      checks.push(await check("/onchain/wallets/{address}/pnl?networks=solana",()=>cgGet(`/onchain/wallets/${encodeURIComponent(wallet)}/pnl`,{networks:"solana",per_page:"100"})));
+      checks.push({
+        endpoint: "Solana wallet balances, transfers, trades and PnL",
+        status: "not_applicable",
+        reason: "Solana Wallet Intelligence uses Solana RPC for native/token balances and parsed transaction evidence. CoinGecko Wallet Lookup is not called for Solana in this release.",
+      });
     }
     return NextResponse.json({
       checkedAt:new Date().toISOString(),mint,wallet:wallet||null,

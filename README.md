@@ -2,11 +2,15 @@
 
 **An adaptive market-intelligence and transaction-risk investigation system for digital assets.**
 
-The application combines CoinGecko market and on-chain data, Solana RPC verification, conditional evidence gathering, transaction quote intelligence and a transaction-assurance workspace. It is designed to investigate assets and proposed transactions, preserve evidence and compare expected transaction conditions with observable outcomes.
+The application combines CoinGecko market and on-chain data, Solana RPC verification, multi-chain public-wallet investigation, conditional evidence gathering, transaction quote intelligence and a transaction-assurance workspace. It is designed to investigate assets and proposed transactions, preserve evidence and compare expected transaction conditions with observable outcomes.
 
 **It does not custody funds, sign or submit blockchain transactions, connect wallets, authorize transfers, execute trades or change Jasnyx deal state. The optional local helper signs a portable agreement-terms message only; it does not sign a transaction.**
 
-## Version 0.5.0 — expanded hackathon build
+## Version 0.6.2 — primary investigation selector
+
+The dashboard now presents two equally visible primary investigation choices directly beneath the page heading: **Token Intelligence** (token mint input) and **Wallet Intelligence** (public wallet address and network input). Selecting either opens its own existing workspace and controls. The sidebar navigation remains available as a secondary way to switch.
+
+## Version 0.6.1 — corrected Solana and EVM Wallet Intelligence
 
 This release expands the starter into an evidence-led research and transaction-assurance application.
 
@@ -17,6 +21,17 @@ This release expands the starter into an evidence-led research and transaction-a
 - A sample-bounded Market Integrity Graph connecting observable sender addresses, individual sampled trade events and pools, with nearest-time token OHLCV context and current pool reserve observations. It withholds pool-specific USD volume when a transaction spans multiple pools rather than assigning the full notional to each. The graph does not claim historical pool-specific liquidity series or causal relationships.
 - Category-relative performance when the linked CoinGecko asset and market signal justify the follow-up.
 - Historical holder-count observations, explicitly separated from historical wallet-level ownership snapshots.
+
+### Multi-chain Wallet Intelligence
+- A dedicated public-wallet investigation workspace alongside Token Intelligence. Users can investigate other people's public addresses without connecting a wallet or supplying private keys, seed phrases or signatures.
+- Supported networks: Solana, Ethereum, Base, BNB Smart Chain, Polygon, Arbitrum One, Optimism and Avalanche C-Chain. Each network has an explicit network identifier and address validator; Solana uses RPC and the listed EVM networks use CoinGecko Wallet Lookup.
+- EVM Wallet Intelligence uses CoinGecko wallet balances, PnL, cursor-paginated trades and transfers. Each endpoint reports success/failure independently.
+- Solana Wallet Intelligence uses Solana RPC directly for native SOL balance, SPL Token and Token-2022 account holdings, recent signatures, parsed transactions and transaction-level transfer evidence. It does not call CoinGecko Wallet Lookup endpoints for Solana.
+- Portfolio USD value, largest-holding and top-five concentration, token reserve context, realized/unrealized PnL where returned, and per-holding links into Token Intelligence.
+- Trading behaviour: buy/sell counts and USD totals where side coverage is complete, unknown-side count, median/largest sampled trade, observed trade frequency, repeated trade-token and counterparty counts, and provider-flagged anomalous trades.
+- Counterparty observations and a sample-bounded graph linking the investigated wallet to counterparties, held/traded assets, observed pools and transaction identifiers when those fields are supplied.
+- Solana additionally checks account existence and a sample of recent signatures directly through Solana RPC, including failed-signature counts. EVM account existence and failed-transaction checks are not independently verified in this release.
+- Risk indicators explain their underlying evidence. They do not infer identity, beneficial ownership, fraud, collusion or token safety from address relationships or sparse samples.
 
 ### Solana asset-control intelligence
 - Canonical mint validation, SPL Token / Token-2022 program verification, supply, decimals, mint and freeze authorities.
@@ -38,7 +53,7 @@ This release expands the starter into an evidence-led research and transaction-a
 ### Transaction assurance workspace
 - **Risk Drift Monitor:** compare repeated assessments, including local snapshots of overlapping sampled wallet-owner balances. Optional 15-minute reassessment runs only while the browser tab is open and the user opts in.
 - **Agent Mandate & Accountability:** create a browser-local mandate with principal, agent label, per-transaction and UTC-day spend limits, allowed direction, asset/network scope, optional counterparty allowlist, expiry and revocation. Record local policy checks and action metadata.
-- **Counterparty Evidence Passport:** inspect a Solana wallet's recent RPC activity and request CoinGecko wallet balances, transfers, trades and PnL. Derive sample-bounded transfer/trade behaviour, USD buy/sell totals where coverage permits, repeated counterparties, provider-flagged anomalous trades, PnL numeric fields and an observed wallet-counterparty relationship graph.
+- **Counterparty Evidence Passport:** supplementary Solana-only view backed by Solana RPC. It shares the direct-RPC balance and parsed-transaction evidence with Wallet Intelligence; it does not call CoinGecko Wallet Lookup for Solana.
 - **Recipient Readiness:** check recipient account existence, matching token accounts, frozen state and mint verification; inspect Token-2022 non-transferable, transfer-hook, transfer-fee, permanent-delegate and default-account-state controls.
 - **Transaction Truth Engine:** compare expected mint, recipient, optional source debit and minimum amount with parsed on-chain token-balance deltas using raw integer units. Optionally verify a portable Ed25519-signed agreement, expiry, terms and agreement signer presence in the observed transaction; retain the signature and SHA-256 terms fingerprint as evidence. See [signed agreement format](docs/AGREEMENT_SIGNATURE.md).
 - **Transaction Failure Observatory:** preserve user-submitted transaction observations in browser-local history.
@@ -48,7 +63,7 @@ This release expands the starter into an evidence-led research and transaction-a
 
 ## New work built during the Dec 1–15, 2026 hackathon window
 
-This submission is based on an earlier Jasnyx Market Integrity Agent starter. The distinct new work for this hackathon is the integrated transaction-intelligence and transaction-assurance system: adaptive multi-pool surveillance, sample-bounded sender-address/trade relationship graph, Jupiter transaction quote assessment, Solana owner aggregation, local owner-snapshot drift comparisons, CoinGecko wallet balances/transfers/trades/PnL research, agent mandate checks, recipient readiness, parsed transaction outcome verification, transaction-failure observations, cross-border settlement estimation and version 2.0 Market Integrity Passport exports. These are the new capabilities to demonstrate and describe in the submission.
+This submission is based on an earlier Jasnyx Market Integrity Agent starter. The distinct new work for this hackathon is the integrated multi-chain wallet-intelligence, transaction-intelligence and transaction-assurance system: adaptive multi-pool surveillance, public-wallet investigation across Solana and supported EVM networks, wallet balances/trades/transfers/PnL, portfolio and trading-behaviour analysis, wallet-counterparty/asset/pool graph, sample-bounded sender-address/trade relationship graph, Jupiter transaction quote assessment, Solana owner aggregation, local owner-snapshot drift comparisons, CoinGecko wallet balances/transfers/trades/PnL research, agent mandate checks, recipient readiness, parsed transaction outcome verification, transaction-failure observations, cross-border settlement estimation and version 2.1 Market Integrity Passport exports. These are the new capabilities to demonstrate and describe in the submission.
 
 ## Submission assets
 
@@ -140,13 +155,23 @@ All CoinGecko calls are server-side. The API key is never sent to the browser.
 - `/onchain/networks/solana/pools/{pool_address}/trades`
 - `/coins/{id}` and `/coins/markets` for category benchmarking
 
-### Wallet intelligence endpoints
-- `/onchain/wallets/{address}/balances?networks=solana`
-- `/onchain/networks/solana/wallets/{address}/transfers`
-- `/onchain/networks/solana/wallets/{address}/trades`
-- `/onchain/wallets/{address}/pnl?networks=solana`
+### Wallet intelligence data sources
 
-The wallet endpoints are called when a counterparty wallet is submitted. Transfers and trades request up to 300 records per page and follow a returned cursor for at most three pages; balances and PnL use bounded first-page requests. Their availability depends on the API plan, key permissions, indexed network and wallet coverage. Each endpoint has an independent success/failure result; missing data is not interpreted as zero risk.
+**Solana**
+- `getBalance` for native SOL.
+- `getParsedTokenAccountsByOwner` for SPL Token and Token-2022 holdings.
+- `getSignaturesForAddress` for a maximum of 50 recent signatures.
+- `getParsedTransactions` for up to 40 recent transaction records and parsed transfer/swap-like evidence.
+
+Solana wallet quantities are returned even when CoinGecko is not configured. When the key and token indexing are available, CoinGecko's Onchain Simple Token Price endpoint enriches up to 30 holdings with USD price and reserve context. Provider-classified buys/sells and PnL remain unavailable for Solana in this release. Swap-like candidates are identified only by simultaneous positive and negative wallet token-balance deltas and are not asserted as verified trades.
+
+**EVM**
+- `/onchain/wallets/{address}/balances?networks={network}`
+- `/onchain/networks/{network}/wallets/{address}/transfers`
+- `/onchain/networks/{network}/wallets/{address}/trades`
+- `/onchain/wallets/{address}/pnl?networks={network}`
+
+The EVM wallet endpoints are called when an EVM public address is submitted in the dedicated Wallet Intelligence workspace. Transfers and trades request up to 100 records per page and follow a returned cursor for at most three pages; balances and PnL use bounded first-page requests. Supported UI networks are Ethereum (`eth`), Base (`base`), BNB Smart Chain (`bsc`), Polygon (`polygon_pos`), Arbitrum One (`arbitrum`), Optimism (`optimism`) and Avalanche C-Chain (`avax`). Availability depends on API plan, key permissions, indexed network and wallet coverage. Each endpoint reports success/failure independently; missing data is not interpreted as zero risk.
 
 ### Endpoint diagnostics
 
@@ -242,7 +267,7 @@ Then validate:
 - Token and pool trade sampling, including cursor exhaustion/page-cap disclosure.
 - SPL Token and Token-2022 mints, including transfer-hook examples.
 - Owner aggregation and the explicit 20-largest-token-account sample limitation.
-- CoinGecko wallet balances, transfers, trades and PnL against wallets your key can access.
+- Solana wallet raw balances and parsed transaction samples through RPC; EVM wallet balances, transfers, trades and PnL through CoinGecko against wallets/networks your key can access.
 - Jupiter quotes for both buy and sell directions and quote-unavailable behaviour.
 - Transaction Truth Engine against successful, failed, wrong-recipient, wrong-mint and insufficient-amount signatures.
 - Recipient readiness for an existing token account, missing token account and frozen token account.
@@ -251,3 +276,27 @@ Then validate:
 - No API keys, RPC credentials or integration secrets are committed.
 
 A ZIP integrity check, TypeScript check or production build does not replace live endpoint validation. Live CoinGecko key permissions, token coverage and RPC behaviour must be tested in the user's environment before the submission is called verified.
+
+
+
+
+## Connected investigation workspaces
+
+The application exposes four connected investigation areas:
+
+1. **Token Intelligence** — assess a Solana token mint, market behaviour, pool evidence and asset controls.
+2. **Wallet Intelligence** — inspect public wallet holdings, trades, transfers, PnL and observable counterparties across supported networks.
+3. **Transaction Intelligence** — examine a proposed route/size and compare a Solana transaction outcome with declared agreement terms.
+4. **Market Integrity Graph** — connect sampled wallets, trades, assets, pools and transaction identifiers where provider/on-chain records expose those relationships.
+
+Wallet holdings can be handed off to the existing Solana Token Intelligence assessment. EVM wallet support is available for wallet data, but EVM token-mint assessment and direct EVM RPC transaction verification are not included in this release.
+
+## Multi-chain Wallet Intelligence coverage
+
+The Wallet Intelligence workspace is read-only and accepts a public address plus one supported network. CoinGecko balances and PnL are queried for that network; trades and transfers are queried from the corresponding network-specific endpoints. Each activity endpoint requests up to 100 rows per page and follows a returned cursor for at most three pages (up to 300 rows per endpoint). A cap reached is explicitly reported. The returned activity feed is a provider-indexed sample, not a complete lifetime transaction history.
+
+Solana additionally uses the configured Solana RPC for an account-existence check and up to 50 recent signatures. The RPC failure rate is calculated only from that returned signature sample. EVM account existence and failed-transaction rates are not independently verified in this release; the app reports them as unavailable rather than inferring them from CoinGecko indexing.
+
+Portfolio concentration is calculated only from the priced holdings returned by CoinGecko. Low token reserves are displayed as liquidity context, not as proof of fraud or inability to sell. Repeated counterparties, repeated token interactions, pools and transaction identifiers are represented only when the provider response contains the relevant address fields. Counterparty links do not establish identity or common ownership. Holdings can be opened in Token Intelligence for a separate asset assessment; wallet research does not silently classify every held token as safe or unsafe.
+
+The multi-chain adapter is designed around CoinGecko network identifiers. Additional networks should be added only after verifying current endpoint coverage and address-format support. The EVM networks share address syntax, but their data coverage and endpoint permissions can still differ.

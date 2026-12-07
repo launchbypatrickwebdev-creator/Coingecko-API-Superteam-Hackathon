@@ -11,6 +11,7 @@ import {
 import { DEFAULT_POLICY, type Assessment, type AssessmentPolicy, type EvidenceItem } from "@/types";
 import { readAssessmentHistory, writeAssessmentHistory } from "@/lib/storage";
 import TrustWorkspace from "./trust-workspace";
+import WalletIntelligence from "./wallet-intelligence";
 
 function fmtMoney(value: number | null) {
   if (value === null) return "—";
@@ -42,6 +43,7 @@ export default function Home() {
   const [transactionDirection, setTransactionDirection] = useState<"buy" | "sell">("buy");
   const [transactionAmount, setTransactionAmount] = useState("");
   const [transactionPool, setTransactionPool] = useState("");
+  const [workspace, setWorkspace] = useState<"asset" | "wallet">("asset");
 
   useEffect(() => {
     setHistory(readAssessmentHistory());
@@ -108,22 +110,23 @@ export default function Home() {
           <div><strong>jasnyx</strong><span>MARKET INTELLIGENCE</span></div>
         </div>
         <div className="side-label">WORKSPACE</div>
-        <div className="side-link active"><Activity size={17} /> Asset research</div>
+        <button type="button" className={`side-link ${workspace === "asset" ? "active" : ""}`} onClick={() => setWorkspace("asset")}><Activity size={17} /> Token Intelligence</button>
+        <button type="button" className={`side-link ${workspace === "wallet" ? "active" : ""}`} onClick={() => setWorkspace("wallet")}><Wallet size={17} /> Wallet Intelligence</button>
         <div className="side-link muted"><History size={17} /> Research history <span className="count">{history.length}</span></div>
         <div className="sidebar-bottom">
           <div className="connection-card">
             <div className="connection-title"><span className="pulse" /> SYSTEM STATUS</div>
             <p>Research engine ready</p>
-            <small>CoinGecko + Solana RPC</small>
+            <small>CoinGecko + Solana RPC + EVM indexing</small>
           </div>
-          <div className="sidebar-foot">JASNYX MARKET INTEGRITY AGENT <span>v0.3.0 · SOLANA MAINNET</span></div>
+          <div className="sidebar-foot">JASNYX MARKET INTEGRITY AGENT <span>v0.6.1 · WALLET INTELLIGENCE</span></div>
         </div>
       </aside>
 
       <section className="main-area">
         <header className="topbar">
-          <div className="breadcrumb">Workspace <span>/</span> <b>Asset research</b></div>
-          <div className="topbar-right"><span className="network-pill"><i /> Solana mainnet</span><span className="avatar">J</span></div>
+          <div className="breadcrumb">Workspace <span>/</span> <b>{workspace === "asset" ? "Token Intelligence" : "Wallet Intelligence"}</b></div>
+          <div className="topbar-right"><span className="network-pill"><i /> Solana + EVM networks</span><span className="avatar">J</span></div>
         </header>
 
         <div className="content">
@@ -131,11 +134,35 @@ export default function Home() {
             <div>
               <div className="eyebrow"><Sparkles size={13} /> EVIDENCE-LED MARKET RESEARCH</div>
               <h1>Market integrity, <em>made visible.</em></h1>
-              <p>Investigate a Solana asset before committing to a transaction.</p>
+              <p>{workspace === "asset" ? "Investigate a Solana asset before committing to a transaction." : "Investigate public wallet activity, holdings and observable relationships across supported networks."}</p>
             </div>
             <div className="heading-mark"><ShieldCheck size={26} /><span>RESEARCH<br/>NOT EXECUTION</span></div>
           </div>
 
+          <section className="investigation-chooser" aria-labelledby="investigation-chooser-title">
+            <div className="investigation-chooser-heading">
+              <div>
+                <div className="eyebrow">INVESTIGATION WORKSPACES</div>
+                <h2 id="investigation-chooser-title">Choose an investigation</h2>
+                <p>Select what you want the agent to investigate. Each workspace has its own input and evidence.</p>
+              </div>
+            </div>
+            <div className="investigation-options">
+              <button type="button" className={`investigation-option ${workspace === "asset" ? "selected" : ""}`} aria-pressed={workspace === "asset"} onClick={() => setWorkspace("asset")}>
+                <span className="investigation-option-icon"><Activity size={20}/></span>
+                <span className="investigation-option-copy"><strong>Token Intelligence</strong><small>Investigate an asset using its token mint address.</small><em>ASSET INVESTIGATION</em></span>
+                <ArrowUpRight className="investigation-option-arrow" size={18}/>
+              </button>
+              <button type="button" className={`investigation-option ${workspace === "wallet" ? "selected" : ""}`} aria-pressed={workspace === "wallet"} onClick={() => setWorkspace("wallet")}>
+                <span className="investigation-option-icon"><Wallet size={20}/></span>
+                <span className="investigation-option-copy"><strong>Wallet Intelligence</strong><small>Investigate a public wallet address and its observable activity.</small><em>WALLET INVESTIGATION</em></span>
+                <ArrowUpRight className="investigation-option-arrow" size={18}/>
+              </button>
+            </div>
+            <p className="investigation-chooser-note">The selected investigation displays its own input and assessment controls. Token mint address for Token Intelligence · Public wallet address for Wallet Intelligence.</p>
+          </section>
+
+          {workspace === "wallet" ? <WalletIntelligence onInvestigateToken={(token) => { setMintAddress(token); setWorkspace("asset"); setAssessment(null); setPreviousAssessment(null); setActiveTab("overview"); setError(""); }} /> : <>
           <section className="search-panel">
             <div className="search-panel-top">
               <div className="section-icon"><Search size={18} /></div>
@@ -279,7 +306,8 @@ export default function Home() {
             {history.length === 0 ? <div className="history-empty">Your completed assessments will appear here.</div> : history.slice(0, 5).map((entry) => <button className="history-row" key={entry.id} onClick={() => openHistory(entry)}><span className="history-token"><Fingerprint size={16}/></span><span className="history-main"><b>{entry.market?.name || shortAddress(entry.mintAddress)}</b><small>{entry.market?.symbol || shortAddress(entry.mintAddress)} · {dateLabel(entry.assessedAt)}</small></span><span className={`history-status ${entry.riskLevel}`}>{entry.riskLevel}</span><ArrowUpRight size={15}/></button>)}
           </section>
 
-          <footer className="main-footer"><span>© 2026 JASNYX · MARKET INTEGRITY AGENT</span><span>Market data provided by <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a> · Solana mainnet</span></footer>
+          <footer className="main-footer"><span>© 2026 JASNYX · MARKET INTEGRITY AGENT</span><span>Market data provided by <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a> · Solana + EVM networks</span></footer>
+          </>}
         </div>
       </section>
     </main>

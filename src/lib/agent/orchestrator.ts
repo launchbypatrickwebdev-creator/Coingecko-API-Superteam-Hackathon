@@ -140,7 +140,7 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
     });
   }
   return {assessment,agent:{
-    name:"Jasnyx Market Integrity Agent",version:"0.5.0",mode:"deterministic-adaptive-evidence-driven",
+    name:"Jasnyx Market Integrity Agent",version:"0.6.0",mode:"deterministic-adaptive-evidence-driven",
     steps,toolsInvoked,completedAt:new Date().toISOString(),
   }};
 }

@@ -45,16 +45,17 @@ Show the asset mint input and optional buy/sell notional.
 
 **Say:** “A signer address is observable, but it is not a verified human or agent identity. The local mandate check is not an on-chain authorization.”
 
-## 2:20–2:45 — Drift, wallet intelligence and passport
+## 2:20–2:45 — Multi-chain Wallet Intelligence
 
-1. Run a second assessment or enable the opt-in 15-minute monitor while the tab remains open.
-2. Show changes between the saved wallet-owner snapshots, reported liquidity and volume.
-3. If the API key supports it, show CoinGecko wallet balances, transfers, trades and PnL; show behaviour metrics and observed wallet-counterparty links, and point out endpoint failures where coverage is unavailable.
-4. Export the JSON passport and readable Markdown report.
+1. Open Wallet Intelligence and enter a public Solana wallet address without connecting a wallet.
+2. Show portfolio value, concentration, trade/transfer samples, PnL and the endpoint-by-endpoint coverage report.
+3. Show the wallet → counterparty → asset/pool/transaction graph and investigate one connected address.
+4. Run a separate Token Intelligence assessment for a held Solana token and show how its evidence is linked back to the wallet report.
+5. Briefly show the network selector for Ethereum, Base, BNB Smart Chain, Polygon, Arbitrum, Optimism and Avalanche. Explain that EVM wallet evidence is CoinGecko-indexed; direct EVM RPC verification is not included yet.
 
-## 2:45–3:00 — Close
+## 2:45–3:00 — Passport and close
 
-**Say:** “Jasnyx connects asset intelligence to transaction intent, authorization evidence, execution and delivery evidence. The passport is reusable research evidence, not a safety guarantee. Deal lifecycle and wallet-owner authorization remain with Jasnyx and the user.”
+**Say:** “Jasnyx connects token and wallet intelligence to transaction intent, authorization evidence, execution and delivery evidence. The passport is reusable research evidence, not a safety guarantee. Deal lifecycle and wallet-owner authorization remain with Jasnyx and the user.”
 
 ## Recording checklist
 

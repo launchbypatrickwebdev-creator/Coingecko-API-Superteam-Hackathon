@@ -18,6 +18,12 @@ async function post<T>(url:string,body:unknown):Promise<T>{
   if(!response.ok)throw new Error(payload.error||"Request failed.");
   return payload as T;
 }
+function readWalletInvestigationHistory():unknown[]{
+  try{
+    const value=JSON.parse(window.localStorage.getItem("jasnyx.wallet-investigations.v1")??"[]");
+    return Array.isArray(value)?value:[];
+  }catch{return [];}
+}
 export default function TrustWorkspace({assessment,previousAssessment}:{assessment:Assessment;previousAssessment:Assessment|null}){
   const [mandate,setMandate]=useState<AgentMandate|null>(null);
   const [agentName,setAgentName]=useState("Jasnyx purchasing agent");
@@ -168,14 +174,16 @@ export default function TrustWorkspace({assessment,previousAssessment}:{assessme
     finally{setBusy("");}
   }
   function exportPassport(){
-    const passport={schemaVersion:"2.0",generatedAt:new Date().toISOString(),assessment,previousAssessmentId:previousAssessment?.id??null,previousAssessment,
-      agentMandate:mandate,counterpartyPassport:counterparty,recipientReadiness:recipient,transactionTruth:truth,
+    const walletInvestigations=readWalletInvestigationHistory();
+    const passport={schemaVersion:"2.1",generatedAt:new Date().toISOString(),assessment,previousAssessmentId:previousAssessment?.id??null,previousAssessment,
+      walletInvestigations,agentMandate:mandate,counterpartyPassport:counterparty,recipientReadiness:recipient,transactionTruth:truth,
       crossBorderSettlementEstimate:settlement,coinGeckoEndpointDiagnostics:diagnostics,latestMonitorAssessment:monitorAssessment,
       localTransactionFailureHistory:truthHistory,limitations:["Browser-local supplementary records are not server-authenticated or immutable.","Research evidence is not a safety guarantee."]};
     const blob=new Blob([JSON.stringify(passport,null,2)],{type:"application/json"});
     const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=`jasnyx-market-integrity-passport-${assessment.mintAddress.slice(0,8)}.json`;a.click();URL.revokeObjectURL(url);
   }
   function exportReadableReport(){
+    const walletInvestigations=readWalletInvestigationHistory();
     const lines=[
       "# Jasnyx Market Integrity Passport",
       `Generated: ${new Date().toISOString()}`,
@@ -209,6 +217,7 @@ export default function TrustWorkspace({assessment,previousAssessment}:{assessme
       "## Evidence needed",...(assessment.nextEvidenceNeeded??[]).map(x=>`- ${x}`),
       "",
       "## Local assurance records",
+      "## Recent multi-chain wallet investigations",walletInvestigations.length?JSON.stringify(walletInvestigations,null,2):"No saved wallet investigations in this browser.",
       "## Counterparty passport",counterparty?JSON.stringify(counterparty,null,2):"No counterparty wallet inspected.",
       "## Recipient readiness",recipient?JSON.stringify(recipient,null,2):"No recipient readiness check run.",
       "## Transaction truth record",truth?JSON.stringify(truth,null,2):"No transaction signature verified.",
@@ -262,18 +271,18 @@ export default function TrustWorkspace({assessment,previousAssessment}:{assessme
         <small>Checks include per-transaction and UTC-day allowed-notional budgets, direction, mint, network, optional counterparty allowlist, expiry and revocation. The daily budget counts locally recorded allowed checks, not chain-confirmed executed spend. Actions are local browser records; this is not a cryptographic agent identity, wallet permission or on-chain authorization.</small>
       </article>
       <article className="trust-card">
-        <h3>Counterparty Evidence Passport</h3>
-        <p>Inspect observable wallet activity and provider wallet balances. A wallet address does not establish real-world identity.</p>
+        <h3>Solana Counterparty Evidence (token context)</h3>
+        <p>Supplement this token assessment with a focused Solana counterparty sample. Use the dedicated Wallet Intelligence workspace for full multi-chain wallet investigations.</p>
         <label>Solana wallet address<input value={counterpartyAddress} onChange={e=>setCounterpartyAddress(e.target.value)} placeholder="Counterparty wallet public key"/></label>
         <button className="trust-action" disabled={!counterpartyAddress.trim()||busy==="counterparty"} onClick={runCounterparty}>{busy==="counterparty"?"Investigating…":"Investigate counterparty"}</button>
         {counterparty&&<><div className="trust-kv"><span>Sampled transactions</span><b>{counterparty.sampledTransactions}</b></div><div className="trust-kv"><span>Failed in sample</span><b>{counterparty.failedTransactions}</b></div><div className="trust-kv"><span>Observed counterparties</span><b>{counterparty.uniqueCounterparties}</b></div>
           <div className="trust-kv"><span>Oldest sampled transaction</span><b>{counterparty.oldestObservedTransaction?new Date(counterparty.oldestObservedTransaction).toLocaleString():"Unavailable"}</b></div>
           <div className="trust-kv"><span>RPC transfer instructions sampled</span><b>{counterparty.transferInstructionCount}</b></div>
           <div className="trust-kv"><span>RPC signature success rate (sample)</span><b>{counterparty.successRatePct===null?"Unavailable":`${counterparty.successRatePct.toFixed(1)}%`}</b></div>
-          <div className="trust-kv"><span>CoinGecko balances</span><b>{counterparty.coinGeckoBalances.status} · {counterparty.coinGeckoBalances.tokenCount??"count unavailable"}</b></div>
+          <div className="trust-kv"><span>Solana RPC holdings</span><b>{counterparty.coinGeckoBalances.tokenCount??"count unavailable"}</b></div>
           {counterparty.coinGeckoBalances.data&&<pre className="trust-json">{JSON.stringify(counterparty.coinGeckoBalances.data,null,2).slice(0,1800)}</pre>}
-          <div className="trust-kv"><span>CoinGecko transfers / trades</span><b>{counterparty.coinGeckoActivity.transfersStatus} {counterparty.coinGeckoActivity.transferCount} raw / {counterparty.coinGeckoActivity.deduplicatedTransferCount??counterparty.coinGeckoActivity.transferCount} retained ({counterparty.coinGeckoActivity.transferPagesFetched} pages) / {counterparty.coinGeckoActivity.tradesStatus} {counterparty.coinGeckoActivity.tradeCount} raw / {counterparty.coinGeckoActivity.deduplicatedTradeCount??counterparty.coinGeckoActivity.tradeCount} retained ({counterparty.coinGeckoActivity.tradePagesFetched} pages)</b></div>
-          <p className="muted-copy">Wallet activity is bounded to three pages of up to 300 records per endpoint. Transfer cap reached: {String(counterparty.coinGeckoActivity.transferSampleCapReached)} · trade cap reached: {String(counterparty.coinGeckoActivity.tradeSampleCapReached)}.</p>
+          <div className="trust-kv"><span>RPC transfer instructions / swap-like candidates</span><b>{counterparty.coinGeckoActivity.transferCount} / {counterparty.coinGeckoActivity.tradeCount}</b></div>
+          <p className="muted-copy">This supplementary Solana view samples at most 50 recent signatures and parses up to 40 transactions. Swap-like candidates are not verified buy/sell trades; USD trade volume and PnL are unavailable.</p>
           {counterparty.coinGeckoActivity.behavior&&<><h4>Sampled wallet behaviour analysis</h4>
             <div className="trust-kv"><span>Transfer counterparties / repeated</span><b>{counterparty.coinGeckoActivity.behavior.distinctTransferCounterparties} / {counterparty.coinGeckoActivity.behavior.repeatedTransferCounterparties}</b></div>
             <div className="trust-kv"><span>Largest counterparty share of sampled transfer rows</span><b>{counterparty.coinGeckoActivity.behavior.largestCounterpartyTransferSharePct===null?"Unavailable":`${counterparty.coinGeckoActivity.behavior.largestCounterpartyTransferSharePct.toFixed(1)}%`}</b></div>

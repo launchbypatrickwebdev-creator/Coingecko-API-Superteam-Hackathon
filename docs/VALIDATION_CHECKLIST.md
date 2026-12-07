@@ -43,13 +43,26 @@ For each, check that:
 - [ ] Graph includes sampled trade events and token-level OHLCV context without claiming historical pool-specific liquidity
 - [ ] Graph findings are labelled sample-based and not proof of wash trading or manipulation
 
-## 4. Wallet and endpoint coverage
+## 4. Multi-chain Wallet Intelligence and endpoint coverage
 
-- [ ] Run **Test CoinGecko endpoint access** with the actual server-side key
-- [ ] Test wallet balances, transfers, trades and PnL using a public/test wallet
-- [ ] Confirm every endpoint reports success or its actual failure reason
-- [ ] Verify that a denied or unsupported endpoint reduces coverage/confidence
-- [ ] Confirm wallet activity sample limits and page caps are visible
+- [ ] Run the dedicated Wallet Intelligence workspace with a public Solana address
+- [ ] Test Ethereum, Base, BNB Smart Chain, Polygon, Arbitrum One, Optimism and Avalanche C-Chain addresses
+- [ ] Confirm Solana canonical-address validation and direct RPC account/signature checks
+- [ ] Confirm EVM address validation and that direct EVM RPC account/failed-transaction checks are reported as unavailable, not inferred
+- [ ] For Solana, confirm native SOL, SPL and Token-2022 balances are read from RPC without CoinGecko wallet endpoints
+- [ ] For EVM, test CoinGecko wallet balances, transfers, trades and PnL using a public/test wallet on each supported network
+- [ ] Confirm Solana USD valuation, provider-classified buys/sells and PnL remain unavailable rather than fabricated
+- [ ] Confirm every endpoint reports success or its actual failure reason independently
+- [ ] Verify that a denied or unsupported endpoint lowers the displayed endpoint-coverage score
+- [ ] Confirm wallet activity sample limits, cursor pagination and page caps are visible
+- [ ] Verify portfolio USD value and concentration use only returned priced holdings
+- [ ] Verify failed transaction rate is shown only for the Solana RPC signature sample
+- [ ] Confirm trade counts, USD side coverage, median/largest trade, trade frequency and repeated token/counterparty counts
+- [ ] Confirm graph includes wallet/counterparty/asset/pool/transaction nodes only when returned identifiers support them
+- [ ] Investigate a connected counterparty and confirm the relationship is not described as identity or common ownership
+- [ ] Run Token Intelligence for a held Solana asset and confirm the handoff pre-fills the mint
+- [ ] Confirm EVM holdings are not sent to the Solana-only Token Intelligence endpoint
+- [ ] Confirm wallet JSON export includes related Solana token assessments when run
 
 ## 5. Transaction intelligence and recipient readiness
 

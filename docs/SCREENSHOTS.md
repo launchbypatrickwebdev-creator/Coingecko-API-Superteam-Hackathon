@@ -4,9 +4,9 @@ Capture 2–4 genuine screenshots from the running application after live endpoi
 
 Suggested captures:
 
-1. **Assessment overview:** verdict, separate risk/confidence/coverage, market metrics and research trace.
-2. **Transaction intelligence:** live route quote, price impact, sample-bounded Market Integrity Graph and risk scenarios.
-3. **Asset controls:** Token-2022/authority findings and unique-owner aggregation with sample limitations.
-4. **Transaction assurance:** mandate check, recipient readiness or transaction truth result, plus passport export controls.
+1. **Token Intelligence:** verdict, separate risk/confidence/coverage, market metrics and research trace.
+2. **Wallet Intelligence portfolio:** network, public address, holdings, USD portfolio value, concentration and PnL coverage.
+3. **Wallet relationship graph:** counterparties, assets, pools, transaction references, risk indicators and endpoint/sample limitations.
+4. **Connected assurance:** a held Solana token assessment alongside transaction intelligence, recipient readiness or transaction truth evidence.
 
 Save image files under this directory and reference them in the README before submission.
