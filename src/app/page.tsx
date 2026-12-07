@@ -1,0 +1,297 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import {
+  Activity, ArrowDownRight, ArrowUpRight, CheckCircle2, CircleAlert,
+  Clock3, Database, FileSearch, Fingerprint, Gauge,
+  History, Layers3, LoaderCircle, Search, ShieldAlert, ShieldCheck,
+  Sparkles, Wallet,
+} from "lucide-react";
+import { DEFAULT_POLICY, type Assessment, type AssessmentPolicy, type EvidenceItem } from "@/types";
+import { readAssessmentHistory, writeAssessmentHistory } from "@/lib/storage";
+import TrustWorkspace from "./trust-workspace";
+
+function fmtMoney(value: number | null) {
+  if (value === null) return "—";
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: value < 1 ? 8 : 2 }).format(value);
+}
+function fmtCompact(value: number | null) {
+  if (value === null) return "—";
+  return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 2 }).format(value);
+}
+function dateLabel(value: string) {
+  return new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+function shortAddress(value: string) {
+  return `${value.slice(0, 6)}…${value.slice(-6)}`;
+}
+function severityClass(value: string) {
+  return `severity severity-${value}`;
+}
+
+export default function Home() {
+  const [mintAddress, setMintAddress] = useState("");
+  const [assessment, setAssessment] = useState<Assessment | null>(null);
+  const [history, setHistory] = useState<Assessment[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [activeTab, setActiveTab] = useState<"overview" | "evidence">("overview");
+  const [policy, setPolicy] = useState<AssessmentPolicy>(DEFAULT_POLICY);
+  const [previousAssessment, setPreviousAssessment] = useState<Assessment | null>(null);
+  const [transactionDirection, setTransactionDirection] = useState<"buy" | "sell">("buy");
+  const [transactionAmount, setTransactionAmount] = useState("");
+  const [transactionPool, setTransactionPool] = useState("");
+
+  useEffect(() => {
+    setHistory(readAssessmentHistory());
+  }, []);
+
+  const saveHistory = (next: Assessment[]) => {
+    setHistory(next);
+    writeAssessmentHistory(next);
+  };
+
+  async function research(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    setAssessment(null);
+    setLoading(true);
+    try {
+      const response = await fetch("/api/research", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mintAddress: mintAddress.trim(), policy,
+          transactionIntent: transactionAmount.trim() ? {
+            direction: transactionDirection, amountUsd: Number(transactionAmount),
+            poolAddress: transactionPool.trim() || null,
+          } : undefined,
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "Research request failed.");
+      const result = payload.assessment as Assessment;
+      setAssessment(result);
+      setPreviousAssessment(history.filter(item => item.mintAddress === result.mintAddress).sort((a,b)=>Date.parse(b.assessedAt)-Date.parse(a.assessedAt))[0] ?? null);
+      setActiveTab("overview");
+      saveHistory([result, ...history.filter((item) => item.mintAddress !== result.mintAddress)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to complete research.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const market = assessment?.market;
+  const orderedCandles = market?.ohlcv ? [...market.ohlcv].sort((a, b) => a.timestamp - b.timestamp) : [];
+  const riskTone = assessment?.riskLevel === "high" || assessment?.riskLevel === "elevated" ? "danger" :
+    assessment?.riskLevel === "moderate" ? "warning" : "neutral";
+
+  function openHistory(item: Assessment) {
+    setAssessment(item);
+    setPreviousAssessment(history.filter(x => x.mintAddress === item.mintAddress && x.id !== item.id).sort((a,b)=>Date.parse(b.assessedAt)-Date.parse(a.assessedAt))[0] ?? null);
+    setMintAddress(item.mintAddress);
+    setActiveTab("overview");
+    setError("");
+  }
+
+  function clearHistory() {
+    saveHistory([]);
+  }
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-mark"><Fingerprint size={21} /></div>
+          <div><strong>jasnyx</strong><span>MARKET INTELLIGENCE</span></div>
+        </div>
+        <div className="side-label">WORKSPACE</div>
+        <div className="side-link active"><Activity size={17} /> Asset research</div>
+        <div className="side-link muted"><History size={17} /> Research history <span className="count">{history.length}</span></div>
+        <div className="sidebar-bottom">
+          <div className="connection-card">
+            <div className="connection-title"><span className="pulse" /> SYSTEM STATUS</div>
+            <p>Research engine ready</p>
+            <small>CoinGecko + Solana RPC</small>
+          </div>
+          <div className="sidebar-foot">JASNYX MARKET INTEGRITY AGENT <span>v0.3.0 · SOLANA MAINNET</span></div>
+        </div>
+      </aside>
+
+      <section className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb">Workspace <span>/</span> <b>Asset research</b></div>
+          <div className="topbar-right"><span className="network-pill"><i /> Solana mainnet</span><span className="avatar">J</span></div>
+        </header>
+
+        <div className="content">
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow"><Sparkles size={13} /> EVIDENCE-LED MARKET RESEARCH</div>
+              <h1>Market integrity, <em>made visible.</em></h1>
+              <p>Investigate a Solana asset before committing to a transaction.</p>
+            </div>
+            <div className="heading-mark"><ShieldCheck size={26} /><span>RESEARCH<br/>NOT EXECUTION</span></div>
+          </div>
+
+          <section className="search-panel">
+            <div className="search-panel-top">
+              <div className="section-icon"><Search size={18} /></div>
+              <div><h2>Start an asset assessment</h2><p>Enter the token mint address on Solana mainnet.</p></div>
+            </div>
+            <form onSubmit={research} className="search-form">
+              <div className="input-wrap"><Wallet size={17} /><input value={mintAddress} onChange={(e) => setMintAddress(e.target.value)} placeholder="Paste Solana token mint address…" spellCheck={false} autoComplete="off" /></div>
+              <button type="submit" disabled={loading || !mintAddress.trim()}>{loading ? <><LoaderCircle className="spin" size={16}/> Researching</> : <><FileSearch size={16}/> Analyse asset <ArrowUpRight size={15}/></>}</button>
+            </form>
+            <div className="transaction-intent">
+              <div className="transaction-intent-heading"><b>Optional transaction-specific assessment</b><span>Quote only · no wallet connection or execution</span></div>
+              <div className="transaction-intent-fields">
+                <label>Direction<select value={transactionDirection} onChange={e=>setTransactionDirection(e.target.value as "buy"|"sell")}><option value="buy">Buy token</option><option value="sell">Sell token</option></select></label>
+                <label>Intended transaction value (USD)<input type="number" min="1" max="10000000" value={transactionAmount} onChange={e=>setTransactionAmount(e.target.value)} placeholder="e.g. 5000"/></label>
+                <label>Pool address (optional)<input value={transactionPool} onChange={e=>setTransactionPool(e.target.value)} placeholder="Pool context; not enforced in route"/></label>
+              </div>
+            </div>
+            {error && <div className="error-banner"><CircleAlert size={16}/><span>{error}</span></div>}
+            <details className="policy-settings"><summary>Assessment policy <span>Configure evidence thresholds and token controls</span></summary>
+              <div className="policy-grid">
+                <label>Minimum market indicators<input type="number" min="1" max="10" value={policy.minMarketEvidence} onChange={(e) => setPolicy((v) => ({...v,minMarketEvidence:Number(e.target.value)}))}/></label>
+                <label>Minimum liquidity / market cap<input type="number" min="0" max="1" step="0.001" value={policy.minLiquidityToMarketCapRatio} onChange={(e) => setPolicy((v) => ({...v,minLiquidityToMarketCapRatio:Number(e.target.value)}))}/></label>
+                <label>Maximum volume / liquidity<input type="number" min="0.1" max="1000" step="0.5" value={policy.maxVolumeToLiquidityRatio} onChange={(e) => setPolicy((v) => ({...v,maxVolumeToLiquidityRatio:Number(e.target.value)}))}/></label>
+                <label>Maximum top-10 holder share (%)<input type="number" min="0" max="100" step="1" value={policy.maxTop10HolderPercent} onChange={(e) => setPolicy((v) => ({...v,maxTop10HolderPercent:Number(e.target.value)}))}/></label>
+                <label>Maximum single-pool reserve share (%)<input type="number" min="0" max="100" step="1" value={policy.maxSinglePoolSharePercent} onChange={(e) => setPolicy((v) => ({...v,maxSinglePoolSharePercent:Number(e.target.value)}))}/></label>
+                <label>Maximum sampled transaction-sender volume share (%)<input type="number" min="0" max="100" step="1" value={policy.maxTopSenderVolumeSharePercent} onChange={(e) => setPolicy((v) => ({...v,maxTopSenderVolumeSharePercent:Number(e.target.value)}))}/></label>
+                <label>Maximum absolute 24h price move (%)<input type="number" min="1" max="10000" step="1" value={policy.maxPriceChange24hPct} onChange={(e) => setPolicy((v) => ({...v,maxPriceChange24hPct:Number(e.target.value)}))}/></label>
+              </div>
+              <div className="policy-toggles">
+                <label><input type="checkbox" checked={policy.requireMintVerified} onChange={(e) => setPolicy((v) => ({...v,requireMintVerified:e.target.checked}))}/> Require verified token mint</label>
+                <label><input type="checkbox" checked={policy.blockPermanentDelegate} onChange={(e) => setPolicy((v) => ({...v,blockPermanentDelegate:e.target.checked}))}/> Block permanent delegate</label>
+                <label><input type="checkbox" checked={policy.blockTransferHook} onChange={(e) => setPolicy((v) => ({...v,blockTransferHook:e.target.checked}))}/> Block transfer hook</label>
+                <label><input type="checkbox" checked={policy.blockPausable} onChange={(e) => setPolicy((v) => ({...v,blockPausable:e.target.checked}))}/> Block pausable token</label>
+              </div>
+            </details>
+            <div className="search-foot"><span><i/> CoinGecko market data</span><span><i/> Solana on-chain verification</span><span><i/> No wallet connection required</span></div>
+          </section>
+
+          {loading && <div className="loading-panel"><div className="loader-orbit"><LoaderCircle size={28}/></div><h3>Gathering market evidence</h3><p>Querying CoinGecko and verifying the mint account on Solana.</p><div className="loading-steps"><span>Asset lookup</span><span>On-chain verification</span><span>Risk indicators</span></div></div>}
+
+          {!loading && assessment && (
+            <>
+              <div className="result-header">
+                <div><div className="eyebrow">LATEST ASSESSMENT</div><h2>{market?.name || "Unidentified asset"} <span>{market?.symbol || "UNKNOWN"}</span></h2><p className="address-line">{shortAddress(assessment.mintAddress)} <button onClick={() => navigator.clipboard?.writeText(assessment.mintAddress)} title="Copy mint address">Copy address</button></p></div>
+                <div className="assessed-time"><Clock3 size={14}/> {dateLabel(assessment.assessedAt)}</div>
+              </div>
+
+              <section className={`verdict-card ${riskTone}`}>
+                <div className="verdict-icon"><ShieldAlert size={23}/></div>
+                <div className="verdict-copy"><div className="verdict-label">AGENT RECOMMENDATION</div><h3>{assessment.recommendation}</h3><p>{assessment.summary}</p></div>
+                <div className="score-block"><strong>{assessment.indicatorScore ?? "—"}<small>{assessment.indicatorScore === null ? "" : "/100"}</small></strong><span>RISK SIGNAL SCORE</span></div>
+              </section>
+
+              <div className="disclaimer"><CircleAlert size={15}/><span>This is an initial rules-based research assessment, not an audit, investment recommendation, safety certification or guarantee. A lower risk signal does not mean an asset is safe.</span></div>
+
+              <div className="tabs"><button className={activeTab === "overview" ? "selected" : ""} onClick={() => setActiveTab("overview")}>Overview</button><button className={activeTab === "evidence" ? "selected" : ""} onClick={() => setActiveTab("evidence")}>Evidence <span>{assessment.evidence.length}</span></button></div>
+
+              {activeTab === "overview" ? (
+                <>
+                  <div className="metrics-grid">
+                    <Metric label="PRICE (USD)" value={fmtMoney(market?.priceUsd ?? null)} icon={<Activity size={16}/>} />
+                    <Metric label="MARKET CAP" value={fmtCompact(market?.marketCapUsd ?? null)} icon={<Database size={16}/>} />
+                    <Metric label="24H VOLUME" value={fmtCompact(market?.volume24hUsd ?? null)} icon={<Layers3 size={16}/>} />
+                    <Metric label="POOL LIQUIDITY" value={fmtCompact(market?.liquidityUsd ?? null)} icon={<Gauge size={16}/>} />
+                  </div>
+                  <section className="limitations-card research-plan-card"><h3><Sparkles size={16}/> Evidence confidence & research coverage</h3><p>Risk severity: <b>{assessment.riskLevel}</b> · Evidence confidence: <b>{assessment.confidence}</b> · Research coverage: <b>{assessment.dataQuality?.coverage ?? 0}%</b> · {assessment.dataQuality?.marketEvidenceCount ?? 0} quantitative indicators</p><p>Successful sources: {(assessment.dataQuality?.sourcesSucceeded??[]).join(", ")||"None"} · Failed sources: {(assessment.dataQuality?.sourcesFailed??[]).join(", ")||"None"}</p>{assessment.agentTrace?.map((step) => <p key={step.id}><b>{step.status.toUpperCase()}</b> · {step.id}: {step.detail || step.reason}</p>)}</section>
+                  {assessment.transactionIntelligence && <section className="data-card"><div className="card-heading"><div><h3>Transaction intelligence</h3><p>{assessment.transactionIntelligence.intent.direction.toUpperCase()} · {fmtMoney(assessment.transactionIntelligence.intent.amountUsd)} notional · quote only</p></div><span className={`source-tag ${assessment.transactionIntelligence.riskLevel==="high"?"danger":""}`}>{assessment.transactionIntelligence.riskLevel.toUpperCase()} EXECUTION RISK</span></div>
+                    <DataRow label="Quote provider" value={assessment.transactionIntelligence.quote?.provider??"Unavailable"}/>
+                    <DataRow label="Quote status" value={assessment.transactionIntelligence.status}/>
+                    <DataRow label="Estimated price impact" value={assessment.transactionIntelligence.quote?.priceImpactPct===null||assessment.transactionIntelligence.quote?.priceImpactPct===undefined?"Unavailable":`${assessment.transactionIntelligence.quote.priceImpactPct.toFixed(3)}%`}/>
+                    <DataRow label={assessment.transactionIntelligence.intent.direction==="buy"?"Estimated output (token units)":"Estimated output (USDC)"} value={assessment.transactionIntelligence.quote?.outputAmountRaw ? (Number(assessment.transactionIntelligence.quote.outputAmountRaw)/(10**(assessment.transactionIntelligence.intent.direction==="buy"?(assessment.solana.decimals??0):6))).toLocaleString("en-US",{maximumFractionDigits:8}) : "Unavailable"}/>
+                    <DataRow label="Route venues" value={assessment.transactionIntelligence.quote?.routeLabels.join(" → ")||"—"}/>
+                    <DataRow label="Notional / reported reserves" value={assessment.transactionIntelligence.reserveRatioPct===null?"Unavailable":`${assessment.transactionIntelligence.reserveRatioPct.toFixed(2)}%`}/>
+                    {assessment.transactionIntelligence.quoteSweep?.map((item)=><DataRow key={item.notionalUsd} label={`Jupiter $${item.notionalUsd.toLocaleString()} quote sweep`} value={item.status==="quoted"?`Price impact ${item.priceImpactPct===null?"not supplied":`${item.priceImpactPct.toFixed(3)}%`} · ${item.routeLabels.join(" → ")||"route not supplied"}`:`Unavailable · ${item.error??"No quote returned"}`}/>)}
+                    {assessment.transactionIntelligence.reasons.map((x,i)=><p key={i}>{x}</p>)}<p>{assessment.transactionIntelligence.selectedPoolNote}</p>
+                    {assessment.transactionIntelligence.quote?.assumptions.map((x,i)=><p key={i} className="muted-copy">{x}</p>)}
+                  </section>}
+                  {assessment.marketGraph && <section className="data-card"><div className="card-heading"><div><h3>Market Integrity Graph</h3><p>Sender addresses → sampled trades → pools · sample-bounded relationship analysis</p></div><span className="source-tag">{assessment.marketGraph.senderAddressCount} SENDERS</span></div>
+                    <div className="two-col"><div><DataRow label="Observed pools" value={String(assessment.marketGraph.poolCount)}/><DataRow label="Repeated address pairs" value={String(assessment.marketGraph.repeatedAddressPairs)}/></div><div><DataRow label="Senders across multiple pools" value={String(assessment.marketGraph.sendersAcrossMultiplePools)}/><DataRow label="5-minute activity clusters" value={String(assessment.marketGraph.timingClusters.length)}/></div></div>
+                    {assessment.marketGraph.signals.map((x,i)=><p key={i}>{x}</p>)}{[...assessment.marketGraph.nodes.filter(node=>node.type==="address").slice(0,3),...assessment.marketGraph.nodes.filter(node=>node.type==="trade").slice(0,2),...assessment.marketGraph.nodes.filter(node=>node.type==="pool").slice(0,1),...assessment.marketGraph.nodes.filter(node=>node.type==="market_snapshot").slice(-2)].map((node)=><DataRow key={`${node.type}-${node.id}`} label={`${node.type} · ${node.label}`} value={node.type==="market_snapshot"?`Close ${node.priceUsd===null||node.priceUsd===undefined?"—":fmtMoney(node.priceUsd)} · O/H/L ${fmtMoney(node.openUsd??null)} / ${fmtMoney(node.highUsd??null)} / ${fmtMoney(node.lowUsd??null)} · volume ${fmtCompact(node.volumeUsd)} · reserves ${fmtCompact(node.liquidityUsd??null)}`:node.type==="trade"?`Trade event · ${fmtMoney(node.volumeUsd)} · ${node.observedAt??"time unavailable"}`:`${node.activityCount} observations · volume ${fmtCompact(node.volumeUsd)}${node.liquidityUsd!==undefined&&node.liquidityUsd!==null?` · reserves ${fmtCompact(node.liquidityUsd??null)}`:""}`}/>)}{assessment.marketGraph.edges.slice(0,8).map((edge,i)=><DataRow key={`${edge.from}-${edge.to}-${i}`} label={`${edge.type.replaceAll("_"," ")} · ${shortAddress(edge.from)} → ${shortAddress(edge.to)}`} value={`${edge.count} observations · ${fmtCompact(edge.volumeUsd)}`}/>)}<p className="muted-copy">Sender addresses are pseudonymous; these patterns do not establish common ownership, wash trading or manipulation.</p>
+                  </section>}
+                  {assessment.riskScenarios?.length ? <section className="data-card"><div className="card-heading"><div><h3>Risk Scenario Simulator</h3><p>Hypothetical stress conditions · not predictions</p></div><span className="source-tag">{assessment.riskScenarios.length} SCENARIOS</span></div>{assessment.riskScenarios.map(x=><div className="scenario-row" key={x.id}><b>{x.title}</b><small>{x.assumption}</small><p>{x.observedBaseline}</p><p>{x.stressedCondition}</p><p>{x.implication}</p><span className="source-tag">{x.status.replaceAll("_"," ")}</span></div>)}</section> : null}
+                  {market?.topPools?.length ? <section className="data-card"><div className="card-heading"><div><h3>Indexed liquidity pools</h3><p>CoinGecko pool observations · not guaranteed executable depth</p></div><span className="source-tag">{market.topPools.length} POOLS</span></div>{market.poolComparison && <><DataRow label="Largest pool share" value={market.poolComparison.largestPoolSharePct === null ? "—" : `${market.poolComparison.largestPoolSharePct.toFixed(1)}%`}/><DataRow label="Top-three pool share" value={market.poolComparison.topThreePoolSharePct === null ? "—" : `${market.poolComparison.topThreePoolSharePct.toFixed(1)}%`}/></>}{market.topPools.slice(0,5).map((pool) => <DataRow key={pool.address || pool.name} label={pool.name} value={`Reserve ${fmtCompact(pool.reserveUsd)} · 24h ${fmtCompact(pool.volume24hUsd)}`}/>)}</section> : null}
+                  {market?.tradeAnalysis && <section className="data-card"><div className="card-heading"><div><h3>Trade-pattern sample</h3><p>Recent sampled trades · not complete market surveillance</p></div><span className="source-tag">{market.tradeAnalysis.sampleSize} TRADES</span></div><div className="two-col"><div><DataRow label="Buy / sell" value={`${market.tradeAnalysis.buyCount} / ${market.tradeAnalysis.sellCount}`}/><DataRow label="Identifiable transaction senders" value={String(market.tradeAnalysis.uniqueSenders)}/><DataRow label="Buy-to-sell count ratio" value={market.tradeAnalysis.buySellRatio === null ? "—" : `${market.tradeAnalysis.buySellRatio.toFixed(2)}×`}/><DataRow label="Buy / sell USD volume" value={market.tradeAnalysis.buyVolumeUsd===null||market.tradeAnalysis.buyVolumeUsd===undefined||market.tradeAnalysis.sellVolumeUsd===null||market.tradeAnalysis.sellVolumeUsd===undefined?`Incomplete USD side coverage (buy ${market.tradeAnalysis.buyUsdCoverageCount??0}, sell ${market.tradeAnalysis.sellUsdCoverageCount??0})`:`${fmtMoney(market.tradeAnalysis.buyVolumeUsd)} / ${fmtMoney(market.tradeAnalysis.sellVolumeUsd)}`}/><DataRow label="Buy / sell volume imbalance" value={market.tradeAnalysis.buySellVolumeImbalancePct===null||market.tradeAnalysis.buySellVolumeImbalancePct===undefined?"—":`${market.tradeAnalysis.buySellVolumeImbalancePct.toFixed(1)}% (buy minus sell / known-side USD volume)`}/></div><div><DataRow label="USD trade-value coverage" value={`${market.tradeAnalysis.usdVolumeCoverageCount??0}/${market.tradeAnalysis.sampleSize} (${(market.tradeAnalysis.usdVolumeCoveragePct??0).toFixed(1)}%)`}/><DataRow label="Median trade" value={fmtMoney(market.tradeAnalysis.medianTradeUsd)}/><DataRow label="Largest sampled trade" value={fmtMoney(market.tradeAnalysis.largestTradeUsd)}/><DataRow label="Trades ≥5× sample median" value={String(market.tradeAnalysis.largeTradeCount??0)}/><DataRow label="Large-trade volume share" value={market.tradeAnalysis.largeTradeVolumeSharePct===null||market.tradeAnalysis.largeTradeVolumeSharePct===undefined?"—":`${market.tradeAnalysis.largeTradeVolumeSharePct.toFixed(1)}%`}/><DataRow label="Largest sender volume share" value={market.tradeAnalysis.topSenderVolumeSharePct === null ? "—" : `${market.tradeAnalysis.topSenderVolumeSharePct.toFixed(1)}%`}/><DataRow label="Repeated transaction-ID observations across feeds" value={String(market.tradeAnalysis.repeatedTransactionCount)}/><DataRow label="Provider-flagged anomalous trades" value={String(market.tradeAnalysis.flaggedAnomalousCount)}/><DataRow label="Sample window" value={market.tradeAnalysis.sampleWindow??"Unavailable"}/><DataRow label="Pools sampled" value={String(market.tradeAnalysis.poolCount??1)}/><DataRow label="Pages fetched" value={String(market.tradeAnalysis.pagesFetched??1)}/><DataRow label="Actual 5-minute timing clusters" value={`${market.tradeAnalysis.timingClusterCount??0} · ${market.tradeAnalysis.timingClusterDefinition??"definition unavailable"}`}/><DataRow label="Pagination cap reached" value={market.tradeAnalysis.sampleCapReached?"Yes":"No"}/><DataRow label="Cursor exhausted" value={market.tradeAnalysis.paginationCursorExhausted===false?"No":"Yes / no next cursor"}/></div></div></section>}
+                  {orderedCandles.length >= 2 && <section className="data-card"><div className="card-heading"><div><h3>Historical price & volume signals</h3><p>Daily CoinGecko OHLCV sample · descriptive statistics</p></div><span className="source-tag">{orderedCandles.length} CANDLES</span></div><DataRow label="Period price movement" value={`${((orderedCandles[orderedCandles.length - 1].close / orderedCandles[0].close - 1) * 100).toFixed(2)}%`}/><DataRow label="Latest candle close" value={fmtMoney(orderedCandles[orderedCandles.length - 1].close)}/><DataRow label="Latest candle volume" value={fmtCompact(orderedCandles[orderedCandles.length - 1].volume)}/></section>}
+                  {market?.holderTrend && <section className="data-card"><div className="card-heading"><div><h3>Holder-count trend</h3><p>CoinGecko historical holder observations</p></div><span className="source-tag">{market.holderTrend.observations} POINTS</span></div><DataRow label="First observation" value={market.holderTrend.firstCount?.toLocaleString() ?? "—"}/><DataRow label="Latest observation" value={market.holderTrend.latestCount?.toLocaleString() ?? "—"}/><DataRow label="Change" value={market.holderTrend.changePct === null ? "—" : `${market.holderTrend.changePct >= 0 ? "+" : ""}${market.holderTrend.changePct.toFixed(2)}%`}/></section>}
+                  {market?.categoryComparison && <section className="data-card"><div className="card-heading"><div><h3>Category-relative performance</h3><p>CoinGecko category peer sample</p></div><span className="source-tag">{market.categoryComparison.category}</span></div><DataRow label="Token 24h move" value={`${market.categoryComparison.token24hChangePct?.toFixed(2) ?? "—"}%`}/><DataRow label="Peer median" value={`${market.categoryComparison.median24hChangePct?.toFixed(2) ?? "—"}%`}/><DataRow label="Relative difference" value={`${market.categoryComparison.relative24hPerformancePct?.toFixed(2) ?? "—"} pp`}/><DataRow label="Peers sampled" value={String(market.categoryComparison.peerCount)}/></section>}
+                  <div className="two-col">
+                    <section className="data-card">
+                      <div className="card-heading"><div><h3>Market snapshot</h3><p>CoinGecko indexed market data</p></div><span className="source-tag">COINGECKO</span></div>
+                      <DataRow label="Asset" value={`${market?.name ?? "—"} (${market?.symbol ?? "—"})`}/>
+                      <DataRow label="CoinGecko ID" value={market?.coingeckoId ?? "Not linked"}/>
+                      <DataRow label="Fully diluted valuation" value={fmtMoney(market?.fdvUsd ?? null)}/>
+                      <DataRow label="24h price change" value={market?.priceChange24hPct === null ? "—" : `${market?.priceChange24hPct! >= 0 ? "+" : ""}${market?.priceChange24hPct?.toFixed(2)}%`} tone={market?.priceChange24hPct === null || market?.priceChange24hPct === undefined ? "" : market.priceChange24hPct >= 0 ? "positive" : "negative"}/>
+                    </section>
+                    <section className="data-card">
+                      <div className="card-heading"><div><h3>Solana verification</h3><p>Mint account inspection</p></div><span className="source-tag solana">SOLANA RPC</span></div>
+                      <DataRow label="Account status" value={assessment.solana.exists === null ? "Unable to query RPC" : assessment.solana.exists ? "Found on mainnet" : "Not found"}/>
+                      <DataRow label="Token program" value={assessment.solana.tokenProgram ?? "—"}/>
+                      <DataRow label="Decimals" value={assessment.solana.decimals?.toString() ?? "—"}/>
+                      <DataRow label="Mint authority" value={assessment.solana.mintAuthority ? shortAddress(assessment.solana.mintAuthority) : assessment.solana.mintVerified ? "None" : "—"} tone={assessment.solana.mintAuthority ? "negative" : assessment.solana.mintVerified ? "positive" : ""}/>
+                      <DataRow label="Freeze authority" value={assessment.solana.freezeAuthority ? shortAddress(assessment.solana.freezeAuthority) : assessment.solana.mintVerified ? "None" : "—"} tone={assessment.solana.freezeAuthority ? "negative" : assessment.solana.mintVerified ? "positive" : ""}/>
+                      <DataRow label="Mint verified" value={assessment.solana.mintVerified ? "Yes" : "No"} tone={assessment.solana.mintVerified ? "positive" : "negative"}/>
+                    </section>
+                  </div>
+                  {assessment.solana.extensions?.length > 0 && <section className="limitations-card"><h3><Layers3 size={16}/> Token-2022 capabilities</h3>{assessment.solana.extensions.map((x) => <p key={x.name}><b>{x.name}</b> — {x.description}{x.configuration ? ` Configuration: ${JSON.stringify(x.configuration)}` : ""}</p>)}</section>}
+                  {assessment.solana.transferHook && <section className="data-card"><div className="card-heading"><div><h3>Transfer-hook program</h3><p>Account metadata inspection, not source-code audit</p></div><span className="source-tag solana">SOLANA RPC</span></div><DataRow label="Program ID" value={assessment.solana.transferHook.programId}/><DataRow label="Account exists" value={assessment.solana.transferHook.accountExists ? "Yes" : "No"}/><DataRow label="Executable" value={assessment.solana.transferHook.executable === null ? "Unknown" : assessment.solana.transferHook.executable ? "Yes" : "No"}/><DataRow label="Program owner" value={assessment.solana.transferHook.ownerProgram ?? "—"}/><DataRow label="Upgrade authority" value={assessment.solana.transferHook.upgradeAuthorityKnown ? assessment.solana.transferHook.upgradeAuthority ?? "None (immutable)" : "Unknown"}/><DataRow label="Last deployed slot" value={assessment.solana.transferHook.lastDeployedSlot?.toLocaleString() ?? "—"}/><DataRow label="Source verification" value={assessment.solana.transferHook.sourceVerification}/>{assessment.solana.transferHook.sourceUrl&&<p><a href={assessment.solana.transferHook.sourceUrl} target="_blank" rel="noreferrer">Open program/source reference</a></p>}{assessment.solana.transferHook.sourceAnalysis&&<p>{assessment.solana.transferHook.sourceAnalysis}</p>}<p>{assessment.solana.transferHook.note}</p></section>}
+                  {assessment.solana.largestAccounts?.length > 0 && <section className="data-card"><div className="card-heading"><div><h3>Largest on-chain token accounts</h3><p>Account balances, not unique wallet owners</p></div><span className="source-tag solana">SOLANA RPC</span></div><DataRow label="Top 10 account share" value={assessment.solana.top10AccountConcentrationPct === null ? "—" : `${assessment.solana.top10AccountConcentrationPct.toFixed(2)}%`}/><DataRow label="Top 10 resolved owner share" value={assessment.solana.ownerConcentration?.top10OwnerPercent===null||assessment.solana.ownerConcentration?.top10OwnerPercent===undefined?"Unavailable":`${assessment.solana.ownerConcentration.top10OwnerPercent.toFixed(2)}%`}/><DataRow label="Distinct owners in returned sample" value={assessment.solana.ownerConcentration?.uniqueOwners.toString()??"Unavailable"}/>{assessment.solana.ownerConcentration&&<p>{assessment.solana.ownerConcentration.note}</p>}{assessment.solana.largestAccounts.slice(0,5).map((account) => <DataRow key={account.account} label={`${account.account.slice(0,6)}…${account.account.slice(-5)}`} value={`${account.percentageOfSupply?.toFixed(2) ?? "—"}% of supply`}/>)}</section>}
+                  {assessment.solana.authorityEvents?.length > 0 && <section className="data-card"><div className="card-heading"><div><h3>Recent authority-related events</h3><p>Parsed recent mint-address transactions · bounded sample</p></div><span className="source-tag solana">{assessment.solana.authorityEvents.length} EVENTS</span></div>{assessment.solana.authorityEvents.slice(0,5).map((event) => <DataRow key={`${event.signature}-${event.instruction}`} label={`${event.instruction}${event.authorityType ? ` · ${event.authorityType}` : ""}`} value={`${event.newAuthority ?? "—"} · ${event.signature.slice(0,8)}…`}/>)}</section>}
+                  {assessment.policyViolations?.length > 0 && <section className="limitations-card"><h3><ShieldAlert size={16}/> Configured policy conditions</h3>{assessment.policyViolations.map((line, i) => <p key={i}>{line}</p>)}</section>}
+                  {assessment.nextEvidenceNeeded?.length ? <section className="limitations-card"><h3><FileSearch size={16}/> Evidence that would strengthen this conclusion</h3>{assessment.nextEvidenceNeeded.map((line,i)=><p key={i}>{line}</p>)}</section> : null}
+                  {assessment.limitations.length > 0 && <section className="limitations-card"><h3><CircleAlert size={16}/> Data gaps & limitations</h3>{assessment.limitations.map((line, i) => <p key={i}>{line}</p>)}</section>}
+                </>
+              ) : (
+                <section className="evidence-list">
+                  <div className="evidence-intro"><div><h3>Evidence register</h3><p>Findings include source, endpoint, observed value and interpretation where available.</p></div><span>{assessment.evidence.length} RECORDS</span></div>
+                  {assessment.evidence.map((entry) => <EvidenceRow key={entry.id} entry={entry}/>)}
+                </section>
+              )}
+
+              <div className="report-footer"><span>Assessment ID: {assessment.id} · Confidence: {assessment.confidence} · Coverage: {assessment.dataQuality?.coverage ?? 0}%</span><button onClick={() => {
+                const blob = new Blob([JSON.stringify(assessment, null, 2)], { type: "application/json" });
+                const url = URL.createObjectURL(blob); const a = document.createElement("a");
+                a.href = url; a.download = `jasnyx-assessment-${assessment.mintAddress.slice(0, 8)}.json`; a.click(); URL.revokeObjectURL(url);
+              }}>Export evidence report <ArrowDownRight size={14}/></button></div>
+            </>
+          )}
+
+          {!loading && assessment && <TrustWorkspace assessment={assessment} previousAssessment={previousAssessment}/>}
+
+          {!loading && !assessment && (
+            <div className="empty-state">
+              <div className="empty-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="empty-shield"><ShieldCheck size={34}/></div></div>
+              <h2>Your research workspace</h2><p>Enter a Solana token mint above to begin. The agent will gather market data, verify the on-chain mint and explain the signals it finds.</p>
+              <div className="empty-features"><span><CheckCircle2 size={15}/> Market intelligence</span><span><CheckCircle2 size={15}/> Mint verification</span><span><CheckCircle2 size={15}/> Evidence trail</span></div>
+            </div>
+          )}
+
+          <section className="history-section">
+            <div className="history-heading"><div><h3><History size={16}/> Recent research</h3><p>Saved in this browser · no database account required</p></div>{history.length > 0 && <button onClick={clearHistory}>Clear history</button>}</div>
+            {history.length === 0 ? <div className="history-empty">Your completed assessments will appear here.</div> : history.slice(0, 5).map((entry) => <button className="history-row" key={entry.id} onClick={() => openHistory(entry)}><span className="history-token"><Fingerprint size={16}/></span><span className="history-main"><b>{entry.market?.name || shortAddress(entry.mintAddress)}</b><small>{entry.market?.symbol || shortAddress(entry.mintAddress)} · {dateLabel(entry.assessedAt)}</small></span><span className={`history-status ${entry.riskLevel}`}>{entry.riskLevel}</span><ArrowUpRight size={15}/></button>)}
+          </section>
+
+          <footer className="main-footer"><span>© 2026 JASNYX · MARKET INTEGRITY AGENT</span><span>Market data provided by <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a> · Solana mainnet</span></footer>
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function Metric({ label, value, icon }: { label: string; value: string; icon: ReactNode }) {
+  return <div className="metric-card"><div className="metric-top"><span>{label}</span>{icon}</div><strong>{value}</strong></div>;
+}
+function DataRow({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return <div className="data-row"><span>{label}</span><b className={tone || ""}>{value}</b></div>;
+}
+function EvidenceRow({ entry }: { entry: EvidenceItem }) {
+  return <div className="evidence-row"><div className={`evidence-symbol ${entry.category}`}>{entry.category === "solana" ? <Fingerprint size={17}/> : entry.category === "liquidity" ? <Layers3 size={17}/> : <Activity size={17}/>}</div><div className="evidence-body"><div className="evidence-title"><b>{entry.title}</b><span className={severityClass(entry.severity)}>{entry.severity}</span></div><p>{entry.detail}</p><div className="evidence-meta"><span>{entry.source}{entry.endpoint ? ` · ${entry.endpoint}` : ""}</span><span>{dateLabel(entry.observedAt)}</span></div></div></div>;
+}

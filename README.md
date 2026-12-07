@@ -1,0 +1,253 @@
+# Jasnyx Market Integrity Agent
+
+**An adaptive market-intelligence and transaction-risk investigation system for digital assets.**
+
+The application combines CoinGecko market and on-chain data, Solana RPC verification, conditional evidence gathering, transaction quote intelligence and a transaction-assurance workspace. It is designed to investigate assets and proposed transactions, preserve evidence and compare expected transaction conditions with observable outcomes.
+
+**It does not custody funds, sign or submit blockchain transactions, connect wallets, authorize transfers, execute trades or change Jasnyx deal state. The optional local helper signs a portable agreement-terms message only; it does not sign a transaction.**
+
+## Version 0.5.0 — expanded hackathon build
+
+This release expands the starter into an evidence-led research and transaction-assurance application.
+
+### Market intelligence
+- CoinGecko token identity, market observations, indexed pool comparisons, OHLCV, token info, top holders and trade samples.
+- Up to 300 trades per page and up to three cursor pages per token/pool endpoint, where the API returns a usable cursor.
+- Conditional follow-up across up to five leading pools, with sender concentration, buy/sell counts, trade sizes, repeated transaction identifiers, repeated address pairs and five-minute activity clusters.
+- A sample-bounded Market Integrity Graph connecting observable sender addresses, individual sampled trade events and pools, with nearest-time token OHLCV context and current pool reserve observations. It withholds pool-specific USD volume when a transaction spans multiple pools rather than assigning the full notional to each. The graph does not claim historical pool-specific liquidity series or causal relationships.
+- Category-relative performance when the linked CoinGecko asset and market signal justify the follow-up.
+- Historical holder-count observations, explicitly separated from historical wallet-level ownership snapshots.
+
+### Solana asset-control intelligence
+- Canonical mint validation, SPL Token / Token-2022 program verification, supply, decimals, mint and freeze authorities.
+- Supported Token-2022 extension decoding, including transfer fees, permanent delegate, default account state, non-transferable, pausable and transfer-hook configuration where supported by the installed SPL Token SDK.
+- Transfer-hook program account, executable status, loader ownership, upgrade authority and last-deployed slot where available.
+- Optional verified-source-provider adapter and bounded static keyword screening. Without a configured provider returning verified source, the hook source remains unverified. Static keyword screening is not a security audit.
+- Largest token-account balances with owner-address resolution and aggregation by owner for the RPC-returned sample.
+- Separate token-account concentration and resolved-owner concentration.
+
+### Transaction intelligence
+- User-specified buy/sell direction and USD notional.
+- Indicative Jupiter route quote, price impact and route venue labels where a quote is available.
+- Additional live Jupiter quote sweep at $100, $1,000 and $10,000 notionals for the selected direction, when the provider responds. These are independent route quotes, not a full AMM curve model or execution guarantee.
+- Reserve-to-notional ratio as a clearly labelled proxy, never as executable depth.
+- Selected pool address retained as context; the Jupiter quote is not forced through that individual pool.
+- Transfer-control and sampled-market signals included in transaction-specific reasoning.
+- Hypothetical 25%, 50% and 75% reserve haircuts, sampled-owner sell-pressure proxies, volume-collapse and transfer-restriction scenarios. Quote-sweep outputs are also attached to the scenario report. These are sensitivities, not predictions or full pool-curve simulations.
+
+### Transaction assurance workspace
+- **Risk Drift Monitor:** compare repeated assessments, including local snapshots of overlapping sampled wallet-owner balances. Optional 15-minute reassessment runs only while the browser tab is open and the user opts in.
+- **Agent Mandate & Accountability:** create a browser-local mandate with principal, agent label, per-transaction and UTC-day spend limits, allowed direction, asset/network scope, optional counterparty allowlist, expiry and revocation. Record local policy checks and action metadata.
+- **Counterparty Evidence Passport:** inspect a Solana wallet's recent RPC activity and request CoinGecko wallet balances, transfers, trades and PnL. Derive sample-bounded transfer/trade behaviour, USD buy/sell totals where coverage permits, repeated counterparties, provider-flagged anomalous trades, PnL numeric fields and an observed wallet-counterparty relationship graph.
+- **Recipient Readiness:** check recipient account existence, matching token accounts, frozen state and mint verification; inspect Token-2022 non-transferable, transfer-hook, transfer-fee, permanent-delegate and default-account-state controls.
+- **Transaction Truth Engine:** compare expected mint, recipient, optional source debit and minimum amount with parsed on-chain token-balance deltas using raw integer units. Optionally verify a portable Ed25519-signed agreement, expiry, terms and agreement signer presence in the observed transaction; retain the signature and SHA-256 terms fingerprint as evidence. See [signed agreement format](docs/AGREEMENT_SIGNATURE.md).
+- **Transaction Failure Observatory:** preserve user-submitted transaction observations in browser-local history.
+- **Cross-Border Settlement Intelligence:** calculate an indicative destination-currency amount from user-supplied FX and fee inputs. It does not verify provider quotes, redemption, bank credit or payout availability.
+- **Market Integrity Passport:** export the assessment, market graph, scenarios, counterparty/recipient evidence, signed-agreement verification, mandate log, drift history, diagnostics and local failure observations as structured JSON or a readable Markdown report.
+- Read-only Jasnyx attachment contract, version 2.0.
+
+## New work built during the Dec 1–15, 2026 hackathon window
+
+This submission is based on an earlier Jasnyx Market Integrity Agent starter. The distinct new work for this hackathon is the integrated transaction-intelligence and transaction-assurance system: adaptive multi-pool surveillance, sample-bounded sender-address/trade relationship graph, Jupiter transaction quote assessment, Solana owner aggregation, local owner-snapshot drift comparisons, CoinGecko wallet balances/transfers/trades/PnL research, agent mandate checks, recipient readiness, parsed transaction outcome verification, transaction-failure observations, cross-border settlement estimation and version 2.0 Market Integrity Passport exports. These are the new capabilities to demonstrate and describe in the submission.
+
+## Submission assets
+
+- Three-minute walkthrough: [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md)
+- Signed agreement format and local signing helper: [`docs/AGREEMENT_SIGNATURE.md`](docs/AGREEMENT_SIGNATURE.md)
+- Live validation and release checklist: [`docs/VALIDATION_CHECKLIST.md`](docs/VALIDATION_CHECKLIST.md)
+- Genuine screenshot capture guide: [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md)
+
+Capture 2–4 screenshots from the live app and add them under `docs/screenshots/` before submitting. This patch does not include fabricated screenshots.
+
+## Requirements
+
+- Node.js 20.9 or newer (Node.js 22 LTS recommended)
+- npm
+- CoinGecko API key with access to the endpoints used by the requested token/wallet
+- Solana mainnet RPC access
+
+## Setup
+
+1. Install dependencies:
+
+   ```bash
+   npm install
+   ```
+
+2. Copy `.env.example` to `.env.local`.
+
+3. Add the CoinGecko key to `COINGECKO_API_KEY`. Keep it server-side; never use a `NEXT_PUBLIC_` variable or commit `.env.local`.
+
+4. Optionally configure a dedicated `SOLANA_RPC_URL`. The public mainnet RPC may throttle heavier transaction-history and account-inspection requests.
+
+5. Start the app:
+
+   ```bash
+   npm run dev
+   ```
+
+6. Open `http://localhost:3000`.
+
+Production checks:
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+```
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `COINGECKO_API_KEY` | Server-side CoinGecko API key |
+| `COINGECKO_API_BASE_URL` | CoinGecko API base URL |
+| `SOLANA_RPC_URL` | Solana mainnet RPC |
+| `JUPITER_QUOTE_API_URL` | Optional/replaceable Jupiter quote endpoint |
+| `SOLANA_PROGRAM_SOURCE_API_URL` | Optional verified-source provider adapter; see below |
+| `RESEARCH_RATE_LIMIT` | Per-process request limit |
+| `RESEARCH_RATE_WINDOW_MS` | Per-process request window |
+| `RESEARCH_CACHE_TTL_MS` | Research response cache lifetime |
+| `JASNYX_INTEGRATION_SECRET` | Enables the read-only Jasnyx attachment endpoint |
+| `NEXT_PUBLIC_APP_NAME` | Optional UI label |
+
+### Verified source provider adapter
+
+If you have a verified Solana program-source provider, configure `SOLANA_PROGRAM_SOURCE_API_URL` to an endpoint that accepts `?programId=<base58>` and returns:
+
+```json
+{
+  "verified": true,
+  "sourceCode": "source code text",
+  "sourceUrl": "https://provider.example/program/source"
+}
+```
+
+The app hashes returned source and performs limited keyword screening for transfer rejection, allow/deny lists, pause/freeze logic, privileged controls, fees and amount/destination restrictions. This is a triage aid only. It does not prove deployed-bytecode equivalence, program semantics, absence of malicious behaviour or audit status. No source provider is assumed by default.
+
+## How CoinGecko API is used
+
+All CoinGecko calls are server-side. The API key is never sent to the browser.
+
+### Token research endpoints
+- `/onchain/networks/solana/tokens/{token_address}`
+- `/onchain/networks/solana/tokens/{token_address}/pools`
+- `/onchain/networks/solana/tokens/{token_address}/ohlcv/day`
+- `/onchain/networks/solana/tokens/{token_address}/top_holders`
+- `/onchain/networks/solana/tokens/{token_address}/info`
+- `/onchain/networks/solana/tokens/{token_address}/trades`
+- `/onchain/networks/solana/tokens/{token_address}/holders_chart`
+- `/onchain/networks/solana/pools/{pool_address}/trades`
+- `/coins/{id}` and `/coins/markets` for category benchmarking
+
+### Wallet intelligence endpoints
+- `/onchain/wallets/{address}/balances?networks=solana`
+- `/onchain/networks/solana/wallets/{address}/transfers`
+- `/onchain/networks/solana/wallets/{address}/trades`
+- `/onchain/wallets/{address}/pnl?networks=solana`
+
+The wallet endpoints are called when a counterparty wallet is submitted. Transfers and trades request up to 300 records per page and follow a returned cursor for at most three pages; balances and PnL use bounded first-page requests. Their availability depends on the API plan, key permissions, indexed network and wallet coverage. Each endpoint has an independent success/failure result; missing data is not interpreted as zero risk.
+
+### Endpoint diagnostics
+
+Use **Test CoinGecko endpoint access** in the assurance workspace. It runs the server-configured key against the current token and, if supplied, the wallet endpoint set. The result is specific to that key, token/wallet, plan and time. It does not guarantee that every token or every historical range is covered.
+
+**CoinGecko attribution:** the interface attributes market data to CoinGecko. See [CoinGecko](https://www.coingecko.com/) and the [API documentation](https://docs.coingecko.com/).
+
+## Trade-sample coverage and Market Integrity Graph
+
+The agent requests up to 300 records per page and follows a returned cursor for at most three pages per endpoint. It examines the token trade feed and, when the market data warrants it, samples up to five leading pools. It records sample counts, pool count, observed time window, pages fetched and whether the configured page cap was reached. Buy/sell trade-count ratio is distinct from USD-volume ratio/imbalance; USD-side comparisons are withheld when relevant side-labelled rows lack USD values. Sender and large-trade volume shares require complete USD coverage across the sample.
+
+This is **sample-based surveillance**, not exhaustive market-wide surveillance. Provider response shapes, cursor availability, rate limits, key plan and token indexing affect coverage. The aggregate analysis and graph use deduplicated observations; repeated transaction-ID observations across feeds are reported separately (a transaction may legitimately touch more than one pool, so this is not automatically a duplicate trade). Buy/sell count ratio is distinct from buy/sell USD-volume imbalance, and the latter is only shown when the recognised buy/sell rows have complete USD values. A timing cluster is defined as a five-minute bucket containing at least three sampled trades and at least two identified senders. Repeated wallet interactions, trade clusters and sender concentration are investigation signals, not proof of wash trading, common ownership or manipulation.
+
+## Holder concentration and historical ownership
+
+The CoinGecko holder chart is treated as a holder-count series. It does not establish which wallets accumulated or distributed tokens.
+
+Solana's `getTokenLargestAccounts` returns token accounts, not unique wallet owners. The app resolves the owner for each returned account where possible and aggregates balances by owner. That aggregation covers only the largest-account sample returned by RPC, not every token holder. Owner addresses do not prove real-world beneficial ownership.
+
+Repeated browser-local assessments can be compared to show how the same observed owner addresses' shares changed between the saved snapshots. This is a locally collected point-in-time comparison, not a provider-supplied historical ownership archive. If no earlier local snapshot exists, historical owner-level change remains unavailable.
+
+## Pool reserves and execution quotes
+
+CoinGecko-reported pool reserves are not executable trading depth. When the user supplies a direction and notional, the app requests a current Jupiter quote. The quote's reported price impact and route labels are shown separately from reported reserve data.
+
+The app also requests independent $100, $1,000 and $10,000 quotes for the selected direction. Quotes are indicative, can change before execution, do not sign or submit a transaction, and may route across venues. A user-entered pool address is contextual and is not forced as the quote route. If the quote service is unavailable, the agent reports that limitation rather than inventing price impact. This is not a full AMM curve or order-book simulation.
+
+## Transfer-hook interpretation
+
+Solana transfer hooks execute custom program logic during token transfers and can cause a transfer to fail when required accounts or hook conditions are not satisfied. The app identifies the configured program and its available account/upgrade metadata. Without a verified source provider, source code is not retrieved or analysed and the hook is not labelled safe. Even verified source keyword screening is not a full code audit or runtime simulation.
+
+## Agent design
+
+The agent is deterministic and adaptive; it does not require an LLM to choose follow-up research. It:
+1. Resolves token identity and retrieves market observations.
+2. Independently verifies the Solana mint and supported controls.
+3. Analyses token trades and conditionally expands into leading-pool trade samples.
+4. Triggers holder-count and category research when observations justify them.
+5. Builds a sample-bounded relationship graph and evidence register.
+6. Runs transaction-specific quote research when a notional/direction is supplied.
+7. Separates risk severity, evidence confidence and research coverage.
+8. Produces an investigation trace and explicit data limitations.
+
+Risk scores are heuristic indicators, not fraud probabilities or safety certifications. Missing evidence lowers coverage/confidence and is never treated as a positive finding.
+
+## Transaction Truth Engine and recipient readiness
+
+The Transaction Truth Engine accepts a transaction signature plus the expected mint, recipient and minimum received amount. It compares parsed pre/post token balances visible to the configured Solana RPC using raw integer token units. It can identify a parsed balance deviation or failed transaction. An optional signed agreement object can be verified with Ed25519, checked for expiry and exact terms, and its public key checked against the transaction's observed signers. See `docs/AGREEMENT_SIGNATURE.md` for the signed format and local signing helper.
+
+This does not establish legal ownership, centralized-exchange deposit credit, fiat redemption, recipient ability to withdraw, or all transfer restrictions. Recipient readiness checks the wallet, matching token accounts, frozen state and mint verification, and inspects relevant Token-2022 controls including non-transferability, transfer hooks, transfer fees, permanent delegate and default account state. It does not simulate the hook or guarantee a successful transfer; exchange/provider deposit confirmation is not performed.
+
+## Agent mandate and accountability
+
+The mandate editor creates a browser-local record with an agent label, principal, per-transaction and UTC-day spending caps, permitted direction, mint/network scope, optional counterparty allowlist, expiry and revocation. The app records proposed action metadata and checks the local policy against the proposed transaction. Its daily budget counts locally recorded allowed checks, not chain-confirmed executed spend. This is not a cryptographic agent identity, enforceable wallet permission, signed mandate, remote authorization service or proof that a wallet owner approved a transaction. Action history is browser-local and can be modified or cleared by the browser user.
+
+## Counterparty behaviour and relationship evidence
+
+Counterparty research derives sample-bounded transfer/trade direction counts, repeated counterparties, largest observed transfer-counterparty share, buy/sell USD totals where all relevant sample rows have USD values, provider-flagged anomalous trade counts, available numeric PnL fields and a wallet-to-counterparty relationship graph. Missing USD values are not converted to zero-volume certainty. These observations do not establish beneficial ownership, identity, collusion, reputation or misconduct. See the endpoint sample caps and per-endpoint failures in the passport.
+
+## Scenario simulator and quote sweep
+
+The scenario engine applies transparent reserve haircuts and sampled-owner sell-pressure assumptions, and can include independent Jupiter quotes at $100, $1,000 and $10,000 notionals. These outputs are sensitivity cases and route observations. They are not a constant-product/AMM curve simulation, order-book model, forecast, guaranteed fill or complete pool-specific execution model. The graph includes individual sampled trade events and token-level OHLCV temporal context; historical pool-specific reserve changes are unavailable unless a provider supplies dated pool-reserve data.
+
+## Cross-border settlement intelligence
+
+The cross-border calculator accepts user-supplied asset price, FX rate, provider fee and fixed fee. It returns a mathematical estimate. Inputs are not independently verified quotes and no bank, exchange, issuer, remittance, redemption or payout provider is integrated in this release.
+
+## Storage and Jasnyx boundary
+
+Assessment history, mandates, counterparty passports and transaction truth observations are stored in the current browser's `localStorage`. They are not shared, tamper-proof, server-authenticated or suitable as the authoritative record for a Jasnyx deal, wallet authorization or settlement.
+
+`POST /api/integrations/jasnyx` is a read-only attachment contract requiring `JASNYX_INTEGRATION_SECRET`. It returns the version 2.0 assessment attachment and does not:
+- Update a Jasnyx deal or change its lifecycle state.
+- Set a deal to funded, completed, settled or disputed.
+- Authorize a wallet or agent.
+- Move, hold or release funds.
+- Trigger a blockchain transaction.
+
+Jasnyx deal lifecycle, wallet-owner authorization and chain settlement remain separate authorities.
+
+## Verification and release checklist
+
+Run locally with your own API key and RPC:
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+```
+
+Then validate:
+- Established, low-liquidity, authority-controlled and incomplete-coverage Solana tokens.
+- Token and pool trade sampling, including cursor exhaustion/page-cap disclosure.
+- SPL Token and Token-2022 mints, including transfer-hook examples.
+- Owner aggregation and the explicit 20-largest-token-account sample limitation.
+- CoinGecko wallet balances, transfers, trades and PnL against wallets your key can access.
+- Jupiter quotes for both buy and sell directions and quote-unavailable behaviour.
+- Transaction Truth Engine against successful, failed, wrong-recipient, wrong-mint and insufficient-amount signatures.
+- Recipient readiness for an existing token account, missing token account and frozen token account.
+- Repeated assessments to confirm local drift and owner-snapshot comparison.
+- Missing/denied CoinGecko endpoints to confirm coverage and confidence fall rather than improve.
+- No API keys, RPC credentials or integration secrets are committed.
+
+A ZIP integrity check, TypeScript check or production build does not replace live endpoint validation. Live CoinGecko key permissions, token coverage and RPC behaviour must be tested in the user's environment before the submission is called verified.
