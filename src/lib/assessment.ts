@@ -6,7 +6,7 @@ import { calculateIndicators } from "./intelligence/indicators";
 import { evaluatePolicy } from "./intelligence/policy-engine";
 import { findMarketEvidenceConflicts, validateEvidence } from "./evidence/validator";
 
-const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
+const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value);
 export function buildAssessment(
   mintAddress: string,
   market: MarketData,
@@ -25,7 +25,9 @@ export function buildAssessment(
     endpoint: string, value?: unknown, interpretation?: string, itemLimitations?: string[],
   ) => evidence.push({
     id: `${category}-${evidence.length + 1}`, category, title, detail, severity,
-    source: endpoint.startsWith("/onchain") ? "CoinGecko Onchain API"
+    source: endpoint.toLowerCase().includes("helius") ? "Helius Solana Data API"
+      : endpoint.toLowerCase().includes("bitquery") ? "Bitquery GraphQL"
+      : endpoint.startsWith("/onchain") ? "CoinGecko Onchain API"
       : endpoint.startsWith("/coins") ? "CoinGecko API"
       : endpoint.startsWith("derived:") ? "Derived from CoinGecko data"
       : endpoint.toLowerCase().includes("policy") ? "Jasnyx assessment policy"
@@ -58,12 +60,13 @@ export function buildAssessment(
   if (market.fdvUsd !== null) { count(true); add("market", "Fully diluted valuation", `${money(market.fdvUsd)} reported FDV.`, "info", market.successfulEndpoints[0] ?? "CoinGecko token lookup", market.fdvUsd); }
 
   if (market.topPools.length) {
-    count(true);
-    add("liquidity", "Indexed liquidity pool comparison", `${market.topPools.length} pools returned. Largest pool reserve share: ${market.poolComparison?.largestPoolSharePct?.toFixed(1) ?? "unavailable"}%; top-three share: ${market.poolComparison?.topThreePoolSharePct?.toFixed(1) ?? "unavailable"}%.`,
-      (market.poolComparison?.largestPoolSharePct ?? 0) > policy.maxSinglePoolSharePercent ? "medium" : "info",
+    count((market.poolComparison?.verifiedPoolCount ?? 0) > 0);
+    const poolReserveReconciled = market.poolComparison?.reconciliationStatus === "reconciled";
+    add("liquidity", "Indexed liquidity pool comparison", `${market.topPools.length} pool records returned. Largest pool share of provider-reported reserve sum: ${market.poolComparison?.largestPoolSharePct?.toFixed(1) ?? "unavailable"}%; top-three share: ${market.poolComparison?.topThreePoolSharePct?.toFixed(1) ?? "unavailable"}%. ${poolReserveReconciled ? "Reserve sources reconciled." : "Pool-share percentages are provisional because reserve sources are not reconciled."}`,
+      poolReserveReconciled && (market.poolComparison?.largestPoolSharePct ?? 0) > policy.maxSinglePoolSharePercent ? "medium" : "info",
       market.successfulEndpoints.find((x) => x.endsWith("/pools")) ?? "CoinGecko embedded top pools",
-      market.poolComparison, "Only pools returned by the provider are included; this may not represent every venue or executable liquidity.");
-    if (market.poolComparison?.largestPoolSharePct !== null && market.poolComparison?.largestPoolSharePct !== undefined
+      market.poolComparison, "Only returned provider records are included. Identity matching is not independent reserve validation, and reserve shares are not executable depth.");
+    if (poolReserveReconciled && market.poolComparison?.largestPoolSharePct !== null && market.poolComparison?.largestPoolSharePct !== undefined
       && market.poolComparison.largestPoolSharePct > policy.maxSinglePoolSharePercent) points += 12;
   } else limitations.push("No indexed pool records were returned; venue concentration cannot be assessed.");
 
@@ -99,11 +102,12 @@ export function buildAssessment(
   if (market.holderData?.top10Percent !== null && market.holderData?.top10Percent !== undefined) {
     count(true);
     const pct = market.holderData.top10Percent;
+    const metricLabel = market.holderData.top10MetricType === "wallet_owner" ? "wallet owners" : "provider-reported holder rows";
     if (pct > policy.maxTop10HolderPercent) points += 20;
-    add("holders", "Top-holder concentration", `Top 10 returned holder rows represent ${pct.toFixed(2)}% of reported supply.`,
+    add("holders", "Top-holder concentration", `Top 10 ${metricLabel} represent ${pct.toFixed(2)}% of reported supply.`,
       pct > policy.maxTop10HolderPercent ? "high" : "info",
-      market.successfulEndpoints.find((x) => x.includes("/top_holders")) ?? "CoinGecko top holders",
-      { top10Percent: pct, returnedRows: market.holderData.count },
+      market.holderData.source || market.successfulEndpoints.find((x) => x.includes("/top_holders")) || "Provider holder data",
+      { top10Percent: pct, metricType: market.holderData.top10MetricType ?? "provider_holder_rows", returnedRows: market.holderData.count },
       "Provider's holder sample. Check whether pools, program accounts, burn addresses and custodial wallets are included.");
   } else limitations.push("Top-holder concentration was unavailable; no concentration conclusion can be made.");
 
@@ -116,20 +120,27 @@ export function buildAssessment(
       market.holderTrend, "Holder count growth or decline is not proof of organic demand or coordinated activity. This endpoint does not establish historical wallet-level ownership distribution.");
   }
 
-  if (market.holderData && market.holderData.distributionSnapshotStatus !== "available") {
-    limitations.push("Historical wallet-level holder distribution snapshots were not available. Holder-count trends are reported separately and must not be interpreted as evidence of which wallets accumulated or distributed.");
+  if (market.poolComparison?.limitations?.length) limitations.push(...market.poolComparison.limitations);
+  if (market.poolComparison?.reconciliationStatus && market.poolComparison.reconciliationStatus !== "reconciled") {
+    limitations.push(`Pool reserve reconciliation status: ${market.poolComparison.reconciliationStatus}. Pool-derived liquidity ratios and concentration should be treated as provisional.`);
+  }
+  if (market.holderData?.limitations?.length) limitations.push(...market.holderData.limitations);
+  if (solana.authorityHistoryNote) limitations.push(solana.authorityHistoryNote);
+  if (market.holderData?.sampleCapReached) limitations.push("Holder analysis reached a provider or owner-resolution cap. Do not treat the returned holder rows or concentration as a complete token-holder census.");
+  if (market.holderData && !market.holderData.historicalSnapshot) {
+    limitations.push("A dated historical wallet-owner distribution snapshot was not established. Holder-count trends are reported separately and must not be interpreted as evidence of which wallets accumulated or distributed.");
   }
 
   if (market.tradeAnalysis) {
     count(market.tradeAnalysis.sampleSize > 0);
     const trade = market.tradeAnalysis;
-    if ((trade.topSenderVolumeSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent) points += 15;
+    if ((trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent) points += 15;
     if (trade.flaggedAnomalousCount > 0) points += Math.min(10, trade.flaggedAnomalousCount * 2);
     add("trades", "Recent trade-pattern sample",
       `${trade.sampleSize} trades sampled across ${trade.poolCount ?? 1} pools; ${trade.buyCount} buys, ${trade.sellCount} sells, ${trade.uniqueSenders} identifiable senders; ${trade.flaggedAnomalousCount} provider-flagged anomalous trades; ${trade.largeTradeCount ?? 0} trades at least 5× the sample median; median trade ${trade.medianTradeUsd === null ? "—" : money(trade.medianTradeUsd)}; largest sender volume share ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "—"}%.`,
-      (trade.topSenderVolumeSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent || trade.flaggedAnomalousCount > 0 ? "medium" : "info",
+      (trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent || trade.flaggedAnomalousCount > 0 ? "medium" : "info",
       market.successfulEndpoints.find((x) => x.endsWith("/trades")) ?? "CoinGecko Onchain trades",
-      trade, `Trade feed is a bounded recent sample across ${trade.poolCount ?? 1} observed pools. Requested up to ${trade.maxRequestedPerEndpoint ?? 300} records per endpoint. ${trade.coverageLabel ?? "Not exhaustive."} Provider anomaly flags are not a fraud determination. Sender-address attribution may be incomplete; sample concentration is not proof of wash trading.`);
+      trade, `Trade feed is a bounded recent sample across ${trade.poolCount ?? 1} observed pools. Overall largest sender share is ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "unavailable"}%; largest system-wallet candidate share of total sampled USD volume is ${trade.identifiedWalletTopSharePct?.toFixed(1) ?? "unavailable"}%; executable-program/pool infrastructure share is ${trade.infrastructureSenderTopSharePct?.toFixed(1) ?? "unavailable"}%. ${trade.senderClassification?.note ?? "Sender classifications unavailable."}  Requested up to ${trade.maxRequestedPerEndpoint ?? 300} records per endpoint. ${trade.coverageLabel ?? "Not exhaustive."} Provider anomaly flags are not a fraud determination. Sender-address attribution may be incomplete; sample concentration is not proof of wash trading.`);
   } else limitations.push("No usable recent trade sample was returned; trade-pattern analysis is unavailable.");
 
   if (marketGraph) {
@@ -166,9 +177,16 @@ export function buildAssessment(
 
   if (solana.mintVerified) {
     if (solana.error) limitations.push(solana.error);
-    add("solana", "Token mint verified", `Account exists and decodes as ${solana.tokenProgram}. Supply ${solana.supplyUi}; decimals ${solana.decimals}.`,
+    const isWrappedSolNativeMint = mintAddress === "So11111111111111111111111111111111111111112";
+    add("solana", "Token mint verified", `Account exists and decodes as ${solana.tokenProgram}. Supply ${isWrappedSolNativeMint && solana.supplyUi === "0" ? "0 (native wrapped-SOL mint account representation; not treated as an anomalous circulating-supply figure)" : solana.supplyUi}; decimals ${solana.decimals}.`,
       "info", "Solana mainnet getAccountInfo + unpackMint",
       { ownerProgram: solana.ownerProgram, decimals: solana.decimals, supplyRaw: solana.supplyRaw });
+    if (mintAddress === "So11111111111111111111111111111111111111112") {
+      add("solana", "Native wrapped-SOL mint supply interpretation",
+        "This address is Solana's native wrapped-SOL mint. Its mint-account supply field may be zero or otherwise unsuitable as a proxy for circulating SOL because native SOL is wrapped into token accounts on demand and unwrapped back to native SOL. Do not interpret a zero mint supply as zero circulating SOL or as a token-supply anomaly.",
+        "info", "Solana native wrapped-SOL mint convention", { mintAddress, supplyUi: solana.supplyUi },
+        "This special-case explanation applies to the canonical wrapped-SOL mint only; it does not validate CoinGecko pool reserve values.");
+    }
     if (solana.mintAuthority) add("solana", "Mint authority is active", `Mint authority ${solana.mintAuthority} can mint additional supply.`, "medium", "Solana mint account", solana.mintAuthority, "Control capability, not proof of malicious activity.");
     if (solana.freezeAuthority) add("solana", "Freeze authority is active", `Freeze authority ${solana.freezeAuthority} may freeze token accounts under token-program rules.`, "medium", "Solana mint account", solana.freezeAuthority, "Control capability, not proof of malicious activity.");
     for (const extension of solana.extensions) {
@@ -181,20 +199,31 @@ export function buildAssessment(
       `${solana.transferHook.note} ${solana.transferHook.sourceVerification === "verified_source_available" ? (solana.transferHook.sourceAnalysis ?? "Verified source was supplied, but no full audit was performed.") : "No verified source code was retrieved or analysed; no safety conclusion is possible."}`);
     if (solana.largestAccounts.length) {
       add("holders", "Largest on-chain token accounts",
-        `Top 10 token accounts represent ${solana.top10AccountConcentrationPct?.toFixed(2) ?? "—"}% of supply in the RPC sample.`,
+        solana.top10AccountConcentrationPct === null ? "Top-10 token-account concentration is unavailable in the returned Solana RPC sample." : `Top 10 token accounts represent ${solana.top10AccountConcentrationPct.toFixed(2)}% of supply in the RPC sample.`,
         "info", "Solana getTokenLargestAccounts", { accounts: solana.largestAccounts, top10AccountConcentrationPct: solana.top10AccountConcentrationPct },
         "Token-account concentration is distinct from unique wallet-owner concentration. Pool, exchange, custody and program accounts may appear.");
     } else limitations.push("Solana RPC did not provide largest token-account data.");
-    if (solana.ownerConcentration) add("holders", "Aggregated wallet-owner concentration",
-      `The returned largest-account sample resolves to ${solana.ownerConcentration.uniqueOwners} distinct token-account owners. Top 10 resolved owners represent ${solana.ownerConcentration.top10OwnerPercent?.toFixed(2) ?? "—"}% of supply.`,
-      solana.ownerConcentration.coverage === "complete_for_returned_accounts" ? "info" : "medium",
-      "Solana RPC getAccount", solana.ownerConcentration,
-      `${solana.ownerConcentration.note} Owner aggregation is only across the returned largest-account sample; it is not the full holder population and does not prove real-world beneficial ownership.`);
+    if (solana.ownerConcentration) {
+      const isBitquery = (solana.ownerConcentration.source ?? "").toLowerCase().includes("bitquery");
+      const ownerDetail = isBitquery
+        ? `${solana.ownerConcentration.uniqueOwners} provider-reported owner rows were returned by Bitquery realtime BalanceUpdates. These rows are not a Solana RPC largest-account sample. Top-10 wallet-owner concentration is ${solana.ownerConcentration.top10OwnerPercent === null ? "unavailable because current owner balances were not reliably reconstructed" : `${solana.ownerConcentration.top10OwnerPercent.toFixed(2)}%`}.`
+        : `${solana.ownerConcentration.uniqueOwners} distinct owners were resolved from the Solana RPC largest-token-account sample. Top-10 wallet-owner concentration is ${solana.ownerConcentration.top10OwnerPercent === null ? "unavailable" : `${solana.ownerConcentration.top10OwnerPercent.toFixed(2)}%`}.`;
+      add("holders", "Aggregated wallet-owner evidence", ownerDetail,
+        solana.ownerConcentration.coverage === "complete_for_returned_accounts" ? "info" : "medium",
+        solana.ownerConcentration.source ?? "Solana owner resolution", solana.ownerConcentration,
+        `${solana.ownerConcentration.note} This is not the full holder population and does not prove real-world beneficial ownership.`);
+    }
+    if (solana.authorityHistoryCoverage === "sampled") add("history", "Recent authority-history sample",
+      `${solana.authorityEvents.length} recognised authority-related events in ${solana.authoritySignaturesSampled ?? 0} sampled signatures. Status: ${solana.authorityHistoryStatus ?? "sampled"}.`,
+      "info", solana.authorityHistorySource ?? "Solana parsed transaction history",
+      { status: solana.authorityHistoryStatus, incomplete: solana.authorityHistoryIncomplete, signaturesSampled: solana.authoritySignaturesSampled, eventCount: solana.authorityEvents.length },
+      solana.authorityHistoryNote ?? "The sampled result is not a complete historical authority timeline.");
     if (solana.authorityEvents.length) add("solana", "Recent mint authority-related instructions",
       `${solana.authorityEvents.length} parsed authority or mint-initialization instructions were identified in the sampled recent mint-address transactions.`,
       "info", "Solana parsed transaction history", solana.authorityEvents,
       "Only a bounded recent signature sample was inspected. This is not a complete historical authority timeline.");
     else if (solana.authorityHistoryCoverage === "unavailable") limitations.push("Recent authority history could not be sampled from the configured Solana RPC.");
+    else limitations.push(solana.authorityHistoryNote ?? "No recognised authority-change event was found in the sampled recent transaction history; this does not establish that no historical change occurred.");
   } else {
     limitations.push(solana.error || "The supplied address was not verified as an SPL token mint.");
     add("solana", "Mint verification failed", solana.error || "Address is not a verified token mint.", "high",
@@ -222,8 +251,8 @@ export function buildAssessment(
   const indicatorScore = enough ? riskScore : null;
   const riskLevel: Assessment["riskLevel"] = !enough ? "unknown" : riskScore >= 55 ? "high" : riskScore >= 35 ? "elevated" : riskScore >= 15 ? "moderate" : "low";
   const recommendation: Assessment["recommendation"] = !enough ? "INSUFFICIENT DATA"
-    : policyViolations.length || riskScore >= 45 ? "HIGH RISK SIGNALS"
-    : limitations.length || riskScore >= 20 ? "REQUEST MORE EVIDENCE"
+    : riskScore >= 55 ? "HIGH RISK SIGNALS"
+    : policyViolations.length || limitations.length || riskScore >= 20 ? "REQUEST MORE EVIDENCE"
     : "PROCEED WITH CAUTION";
   const summary = recommendation === "INSUFFICIENT DATA"
     ? "The agent could not establish enough quantitative market evidence and verified mint data to support a meaningful assessment. Missing data is not a positive signal."
@@ -235,27 +264,38 @@ export function buildAssessment(
   const sourcesSucceeded = [
     ...(solana.mintVerified ? ["Solana RPC"] : []),
     ...(market.successfulEndpoints.length ? ["CoinGecko"] : []),
+    ...(market.holderData?.source.includes("Bitquery") ? ["Bitquery"] : []),
+    ...(solana.authorityHistorySource ? [solana.authorityHistorySource] : []),
   ];
   const sourcesFailed = [
     ...(!solana.mintVerified ? ["Solana RPC"] : solana.error ? ["Some Solana RPC checks"] : []),
     ...(market.unavailableEndpoints.length ? ["Some CoinGecko endpoints"] : []),
+    ...(solana.authorityHistoryCoverage === "unavailable" ? ["Authority-history sampling"] : []),
   ];
   const applicableSteps = agentTrace.filter(step => step.status !== "skipped");
   const completedSteps = applicableSteps.filter(step => step.status === "completed").length;
-  const coverage = applicableSteps.length ? Math.round(completedSteps / applicableSteps.length * 100) : 0;
+  const partialSteps = applicableSteps.filter(step => step.status === "partial").length;
+  const coverage = applicableSteps.length ? Math.round((completedSteps + partialSteps * 0.5) / applicableSteps.length * 100) : 0;
+  const capabilityMap = Object.fromEntries(agentTrace.filter(step => step.id).map(step => [step.id, {
+    status: step.status === "completed" ? "completed" as const
+      : step.status === "partial" || step.status === "planned" ? "partial" as const
+      : step.status === "skipped" ? "not_applicable" as const : "unavailable" as const,
+    detail: step.detail ?? step.reason,
+  }]));
   const confidence: Assessment["confidence"] = !enough || coverage < 50 ? "low"
     : coverage >= 85 && market.unavailableEndpoints.length === 0 && solana.authorityHistoryCoverage !== "unavailable"
-      && solana.ownerConcentration?.coverage === "complete_for_returned_accounts" && !solana.error ? "high" : "medium";
+      && solana.ownerConcentration?.coverage === "complete_for_returned_accounts"
+      && !solana.authorityHistoryNote && !solana.error ? "high" : "medium";
 
   return {
     id: crypto.randomUUID(), mintAddress, network: "solana", assessedAt: now,
     status: limitations.length ? "partial" : "complete", recommendation, riskLevel,
     indicatorScore, confidence, summary, limitations: [...new Set(limitations)],
     market, solana, evidence: validateEvidence(evidence), policy, researchPlan, agentTrace, policyViolations,
-    dataQuality: { marketEvidenceCount: quantitative, sourcesSucceeded, sourcesFailed, coverage },
+    dataQuality: { marketEvidenceCount: quantitative, sourcesSucceeded, sourcesFailed, coverage, capabilities: capabilityMap },
     nextEvidenceNeeded: [
       ...market.unavailableEndpoints.map(x => `${x.endpoint}: ${x.reason}`),
-      ...(market.holderData ? ["Dated wallet-level holder distribution snapshots are not available from the returned holder-count series."] : []),
+      ...(market.holderData && !market.holderData.historicalSnapshot ? ["A dated historical wallet-owner distribution snapshot is still needed."] : []),
       ...(solana.transferHook && solana.transferHook.sourceVerification !== "verified_source_available" ? ["Verified transfer-hook source and a bytecode/source equivalence check, followed by a real security audit."] : []),
       ...(!solana.ownerConcentration || solana.ownerConcentration.coverage !== "complete_for_returned_accounts" ? ["More complete owner resolution and a broader holder-account sample."] : []),
       "Pool-specific executable depth and transaction simulation for the exact route, not only reported reserves.",

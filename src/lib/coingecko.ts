@@ -32,23 +32,18 @@ export async function getCoinGeckoCoreData(mint: string): Promise<MarketData> {
     attempt(`${basePath}/trades`, () => getRecentTrades(mint)),
   ]);
   const included = Array.isArray(base?.included) ? base.included : [];
-  const embeddedPools = included.filter((x: any) => x?.type === "pool").map((x: any) => ({
-    name: String(x.attributes?.name || x.attributes?.address || "Solana pool"),
-    address: x.attributes?.address ? String(x.attributes.address) : null,
-    dex: x.relationships?.dex?.data?.id ? String(x.relationships.dex.data.id) : null,
-    reserveUsd: Number.isFinite(Number(x.attributes?.reserve_in_usd)) ? Number(x.attributes.reserve_in_usd) : null,
-    volume24hUsd: Number.isFinite(Number(x.attributes?.volume_usd?.h24)) ? Number(x.attributes.volume_usd.h24) : null,
-    priceChange24hPct: Number.isFinite(Number(x.attributes?.price_change_percentage?.h24)) ? Number(x.attributes.price_change_percentage.h24) : null,
-  }));
+  const embeddedPoolRows = included.filter((x: any) => x?.type === "pool");
+  const embeddedPools = parsePools({ data: embeddedPoolRows }, mint);
   const parsed = base ? parseMarket(base) : emptyMarket(identity.ok ? "CoinGecko token identity response was empty." : identity.reason);
-  const poolList = pools.ok ? parsePools(pools.value.payload) : embeddedPools;
+  const poolList = pools.ok ? parsePools(pools.value.payload, mint) : embeddedPools;
+  const poolComparison = comparePools(poolList, parsed.liquidityUsd, parsed.marketCapUsd);
   const unavailable = [pools, ohlcv, holders, security, trades]
     .filter((x): x is Extract<Outcome<any>, { ok: false }> => !x.ok)
     .map((x) => ({ endpoint: x.endpoint, reason: x.reason }));
   return {
     ...parsed,
     topPools: poolList.slice(0, 20),
-    poolComparison: comparePools(poolList),
+    poolComparison,
     ohlcv: ohlcv.ok ? ohlcv.value.candles : [],
     holderData: holders.ok ? {
       count: holders.value.count,

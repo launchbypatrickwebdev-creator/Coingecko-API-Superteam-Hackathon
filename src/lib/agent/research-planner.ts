@@ -13,7 +13,7 @@ export function createResearchPlan(market?: MarketData): ResearchStep[] {
     && (Math.abs(market?.priceChange24hPct ?? 0) >= 15 || (indicators?.dailyReturnVolatilityPct ?? 0) >= 10);
   return [
     { id: "asset_identity", reason: "Resolve the supplied mint against CoinGecko's Solana onchain token index.", priority: "required", status: "completed" },
-    { id: "solana_mint", reason: "Independently verify account ownership and mint state on Solana mainnet.", priority: "required", status: "completed" },
+    { id: "solana_mint", reason: "Independently verify current mint state; optional largest-account and authority-history checks are tracked separately.", priority: "required", status: "completed" },
     { id: "pool_comparison", reason: "Compare indexed pool reserves, volume and concentration.", priority: "required", status: market?.topPools.length ? "completed" : "unavailable" },
     { id: "historical_ohlcv", reason: "Calculate daily returns, realized dispersion, drawdown and volume outliers.", priority: "required", status: (market?.ohlcv.length ?? 0) >= 2 ? "completed" : "unavailable" },
     { id: "holder_distribution", reason: "Inspect top-holder concentration and provider coverage.", priority: "conditional", status: market?.holderData?.top10Percent !== null && market?.holderData?.top10Percent !== undefined ? "completed" : "unavailable" },
@@ -24,7 +24,7 @@ export function createResearchPlan(market?: MarketData): ResearchStep[] {
     { id: "token2022_controls", reason: "Inspect supported Token-2022 extensions and any transfer-hook program account.", priority: "conditional", status: "planned" },
     { id: "authority_history", reason: "Sample recent mint-address transactions for parsed authority changes.", priority: "conditional", status: "planned" },
     { id: "owner_aggregation", reason: "Resolve owners of largest token accounts and aggregate balances by owner where RPC returns owner data.", priority: "conditional", status: "planned" },
-    { id: "holder_distribution_history", reason: "Look for dated wallet-level ownership snapshots; holder-count charts are not ownership history.", priority: "conditional", status: "planned" },
+    { id: "holder_distribution_history", reason: "Retrieve dated wallet-owner distribution snapshots from Bitquery when configured; distinguish these from holder-count-only charts.", priority: "conditional", status: "planned" },
     { id: "market_integrity_graph", reason: "Build a sample-bounded relationship graph across wallets, trades and leading pools.", priority: "conditional", status: "planned" },
     { id: "transaction_intelligence", reason: "Evaluate the proposed transaction notional, direction, restrictions and live route quote when supplied.", priority: "conditional", status: "planned" },
   ];

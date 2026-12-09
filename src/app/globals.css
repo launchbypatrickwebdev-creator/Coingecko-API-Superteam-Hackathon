@@ -157,3 +157,10 @@
 .wallet-inline-review{max-width:250px;line-height:1.4;color:#9de5c3!important}
 
 .wallet-inline-action{margin-left:8px;padding:3px 6px;border:1px solid #3a6653;border-radius:5px;background:#172820;color:#a8e2c4;font-size:8px;cursor:pointer}
+
+.coverage-status-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.coverage-status-grid>div{display:flex;flex-direction:column;gap:4px;padding:10px;border:1px solid #293846;border-radius:7px;background:#101a23}
+.coverage-status-grid b{font:700 18px Manrope;color:#e2ebf2}
+.coverage-status-grid span{font-size:9px;color:#91a0ad;text-transform:uppercase;letter-spacing:.4px}
+.pool-row-group{padding:5px 0;border-top:1px solid #263441}
+@media(max-width:600px){.coverage-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

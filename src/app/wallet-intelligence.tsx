@@ -117,7 +117,9 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
         <span><i/> Analyst plan or above may be required</span>
         <span><i/> CoinGecko indexed EVM data</span>
       </>}</div>
-      {error && <div className="error-banner"><ShieldAlert size={16}/><span>{error}</span></div>}
+      {error && <div className="error-banner"><ShieldAlert size={16}/><span>{error}</span>
+        {network === "solana" && /token mint/i.test(error) && <button className="wallet-open-asset" onClick={() => onInvestigateToken(address.trim())}>Open Token Intelligence</button>}
+      </div>}
     </div>
 
     {loading && <div className="loading-panel"><div className="loader-orbit"><LoaderCircle size={28}/></div><h3>Investigating public wallet activity</h3><p>Retrieving portfolio, trading, transfer, PnL and network evidence.</p></div>}
@@ -131,8 +133,8 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
 
       <div className="wallet-metrics">
         <div className="wallet-metric"><span>Estimated priced holdings value</span><b>{money(result.portfolio.totalValueUsd)}</b><small>{result.portfolio.holdings.filter(x => x.valueUsd !== null).length} priced · {result.portfolio.holdingsCount ?? "—"} returned holdings</small></div>
-        <div className="wallet-metric"><span>{result.network.family === "solana" ? "Swap-like candidates" : "Sampled trades"}</span><b>{result.activity.tradeCount}</b><small>{result.network.family === "solana" ? "RPC balance-delta heuristic · not verified trades" : `${result.activity.buyCount} buys · ${result.activity.sellCount} sells`}</small></div>
-        <div className="wallet-metric"><span>{result.network.family === "solana" ? "Parsed transfer instructions" : "Sampled transfers"}</span><b>{result.activity.transferCount}</b><small>{result.network.family === "solana" ? "From parsed Solana transactions" : `${result.activity.transferPagesFetched} pages · up to 300 rows`}</small></div>
+        <div className="wallet-metric"><span>{result.network.family === "solana" ? "Parsed swaps / candidates" : "Sampled trades"}</span><b>{result.activity.tradeCount}</b><small>{result.network.family === "solana" ? "Helius decoded swaps where configured; otherwise RPC balance-delta candidates" : `${result.activity.buyCount} buys · ${result.activity.sellCount} sells`}</small></div>
+        <div className="wallet-metric"><span>{result.network.family === "solana" ? "Parsed transfer observations" : "Sampled transfers"}</span><b>{result.activity.transferCount}</b><small>{result.network.family === "solana" ? "Helius Parsed Events or parsed RPC instructions" : `${result.activity.transferPagesFetched} pages · up to 300 rows`}</small></div>
         <div className="wallet-metric"><span>Evidence coverage</span><b>{result.coverage.score}%</b><small>{result.coverage.successfulEndpoints}/{result.coverage.totalEndpoints} endpoints available</small></div>
       </div>
 
@@ -237,10 +239,10 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
 
       <section className="data-card">
         <div className="card-heading"><div><h3>Endpoint coverage &amp; limitations</h3><p>Every provider result is reported independently</p></div><span className={`source-tag ${result.coverage.label}`}>{result.coverage.label.toUpperCase()} COVERAGE</span></div>
-        {result.endpointChecks.map(check => <div className="data-row" key={check.endpoint}><span>{check.endpoint}</span><b>{check.status}{check.rows !== undefined ? ` · ${check.rows} rows` : ""}{check.pagesFetched !== undefined ? ` · ${check.pagesFetched} pages` : ""}{check.sampleCapReached ? " · sample cap reached" : ""}{check.reason ? ` · ${check.reason}` : ""}</b></div>)}
+        {result.endpointChecks.map(check => <div className="data-row" key={check.endpoint}><span>{check.endpoint}</span><b>{check.status}{check.critical ? " · critical capability" : ""}{check.rows !== undefined ? ` · ${check.rows} rows` : ""}{check.pagesFetched !== undefined ? ` · ${check.pagesFetched} pages` : ""}{check.sampleCapReached ? " · sample cap reached" : ""}{check.reason ? ` · ${check.reason}` : ""}</b></div>)}
         {result.coverage.notes.map((note,i)=><p className="muted-copy" key={i}>{note}</p>)}
         {result.limitations.map((note,i)=><p className="muted-copy" key={i}>{note}</p>)}
-        <p className="wallet-attribution">Wallet and market data provided by <a href="https://www.coingecko.com/en/api/wallet" target="_blank" rel="noreferrer">CoinGecko</a>.</p>
+        <p className="wallet-attribution">Market enrichment: <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a>. Solana transaction decoding and token metadata: <a href="https://www.helius.dev/" target="_blank" rel="noreferrer">Helius</a> when configured. Holder analytics: <a href="https://bitquery.io/" target="_blank" rel="noreferrer">Bitquery</a> when configured.</p>
       </section>
     </>}
 

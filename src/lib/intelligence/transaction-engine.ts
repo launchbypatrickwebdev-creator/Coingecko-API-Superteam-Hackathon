@@ -7,12 +7,12 @@ export async function assessTransactionIntent(
   mint: string, market: MarketData, solana: SolanaData, intent: TransactionIntent,
 ): Promise<TransactionIntelligence> {
   const reasons: string[] = [];
-  const reserve = market.liquidityUsd;
+  const reserve = market.poolComparison?.reconciliationStatus === "reconciled" ? market.liquidityUsd : null;
   const reserveRatioPct = reserve && reserve > 0 ? intent.amountUsd / reserve * 100 : null;
   if (reserveRatioPct !== null) {
     if (reserveRatioPct >= 10) reasons.push(`The proposed notional is ${reserveRatioPct.toFixed(1)}% of reported pool reserves; reserve value is not executable depth.`);
     else if (reserveRatioPct >= 3) reasons.push(`The proposed notional is ${reserveRatioPct.toFixed(1)}% of reported reserves; obtain a live route quote and verify slippage.`);
-  } else reasons.push("Reported reserve data is unavailable; transaction-size liquidity exposure cannot be contextualised.");
+  } else reasons.push(market.liquidityUsd !== null ? "Raw provider reserve data exists, but a validated liquidity baseline is unavailable because the pool and token-level reserve evidence has not reconciled." : "Reported reserve data is unavailable; transaction-size liquidity exposure cannot be contextualised.");
   if (solana.freezeAuthority) reasons.push("A freeze authority is active and may affect token-account transferability.");
   if (solana.mintAuthority) reasons.push("A mint authority is active; additional supply can potentially be issued.");
   if (solana.extensions.some(x=>x.name==="NonTransferable")) reasons.push("The mint has a NonTransferable extension.");
@@ -21,8 +21,8 @@ export async function assessTransactionIntent(
   if (solana.extensions.some(x=>x.name==="DefaultAccountState")) reasons.push("A default token-account state is configured; newly created recipient accounts may require state-specific checks.");
   if (solana.transferHook) reasons.push("A transfer hook executes during transfers; its runtime behaviour has not been audited.");
   if (solana.extensions.some(x=>x.name==="PermanentDelegate")) reasons.push("A permanent delegate capability is configured.");
-  if (market.tradeAnalysis?.topSenderVolumeSharePct !== null && market.tradeAnalysis?.topSenderVolumeSharePct !== undefined
-      && market.tradeAnalysis.topSenderVolumeSharePct >= 45) reasons.push("Sampled trading volume is concentrated among a small number of identifiable senders.");
+  if (market.tradeAnalysis?.identifiedWalletTopSharePct !== null && market.tradeAnalysis?.identifiedWalletTopSharePct !== undefined
+      && market.tradeAnalysis.identifiedWalletTopSharePct >= 45) reasons.push("Sampled USD volume is concentrated among system-owned wallet-candidate senders; this does not establish human identity or common ownership.");
   if (!solana.mintVerified || market.priceUsd === null || solana.decimals === null) {
     return { intent, status:"insufficient_data", riskLevel:"unknown", reasons:[...reasons,"A verified mint, decimals and current price are required to size a route quote."], reserveRatioPct, quote:null, selectedPoolMatched:false, selectedPoolNote:"A selected pool address is contextual only; no pool-specific route was enforced." };
   }
@@ -99,7 +99,7 @@ export async function assessTransactionIntent(
   const moderate= high || (impact!==null&&impact>=2) || (reserveRatioPct!==null&&reserveRatioPct>=3)
     || Boolean(solana.freezeAuthority||solana.transferHook||solana.mintAuthority)
     || solana.extensions.some(x=>["Pausable","PausableConfig","PermanentDelegate","TransferFeeConfig","DefaultAccountState"].includes(x.name))
-    || (market.tradeAnalysis?.topSenderVolumeSharePct??0)>=45;
+    || (market.tradeAnalysis?.identifiedWalletTopSharePct??0)>=45;
   return {
     intent,status:quote.status==="quoted"?"quoted":"quote_unavailable",
     riskLevel:quote.status!=="quoted"?(high?"high":moderate?"moderate":"unknown"):high?"high":moderate?"moderate":"low",
@@ -110,15 +110,17 @@ export async function assessTransactionIntent(
   };
 }
 export function buildRiskScenarios(market: MarketData, solana: SolanaData): RiskScenario[] {
-  const liquidity=market.liquidityUsd;
+  const reserveStatus = market.poolComparison?.reconciliationStatus ?? "insufficient_data";
+  const reserveTrusted = reserveStatus === "reconciled";
+  const liquidity = reserveTrusted ? market.liquidityUsd : null;
   const holder=market.holderData?.top10Percent;
   const scenarios:RiskScenario[]=[
     {
       id:"liquidity-half",title:"50% reported-liquidity reduction",
       assumption:"Hypothetically reduce the reported aggregate reserve figure by half; this is a sensitivity exercise, not a forecast.",
-      observedBaseline:liquidity===null?"Reported reserve baseline unavailable":`Reported reserves: $${liquidity.toLocaleString("en-US",{maximumFractionDigits:0})}`,
+      observedBaseline:liquidity===null?(market.liquidityUsd!==null?`Raw provider reserve data is available, but a validated liquidity baseline is unavailable because the reserve evidence has not reconciled (${reserveStatus.replaceAll("_", " ")}).`: "No raw provider reserve baseline is available."):`Validated reported reserves: $${liquidity.toLocaleString("en-US",{maximumFractionDigits:0})}`,
       stressedCondition:liquidity===null?"Cannot quantify without a reserve baseline":`Illustrative remaining reserves: $${(liquidity/2).toLocaleString("en-US",{maximumFractionDigits:0})}`,
-      implication:liquidity===null?"Liquidity stress remains qualitative.":"A fixed trade would represent twice the same share of the reduced reserve figure; actual price impact requires pool-specific curve and route data.",
+      implication:liquidity===null?"Liquidity stress remains qualitative; raw provider values are retained for transparency but are not used as a validated baseline.":"A fixed trade would represent twice the same share of the reduced reserve figure; actual price impact requires pool-specific curve and route data.",
       status:liquidity===null?"qualitative_only":"quantified_proxy",
     },
     {

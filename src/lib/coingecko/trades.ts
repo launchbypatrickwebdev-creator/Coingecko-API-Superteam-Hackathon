@@ -119,6 +119,60 @@ export function analyzeTrades(rows: any[], poolCount = 1, sampleMeta?: { pagesFe
     coverageLabel:"Sample-based surveillance; trade-side volume metrics include only rows with recognised side labels and USD values; not exhaustive market-wide coverage."
   };
 }
+
+export function applySenderClassification(
+  analysis: TradeAnalysis | null, rows: any[], classifications: Map<string, "wallet_candidate" | "known_program" | "router_or_aggregator" | "known_pool_vault" | "unknown_address" | "unclassified">,
+): TradeAnalysis | null {
+  if (!analysis) return null;
+  const deduped = deduplicateTradeRows(rows);
+  const totals = new Map<string, number>();
+  const classes = new Map<string, "wallet_candidate" | "known_program" | "router_or_aggregator" | "known_pool_vault" | "unknown_address" | "unclassified">();
+  let totalUsd = 0;
+  for (const row of deduped) {
+    const a = attrs(row), usd = tradeUsd(a), sender = address(a.tx_from_address ?? a.from_address ?? a.sender);
+    if (usd !== null) totalUsd += usd;
+    if (!sender) continue;
+    classes.set(sender, classifications.get(sender) ?? "unclassified");
+    if (usd !== null) totals.set(sender, (totals.get(sender) ?? 0) + usd);
+  }
+  const categoryCounts = { wallet_candidate: 0, known_program: 0, router_or_aggregator: 0, known_pool_vault: 0, unknown_address: 0, unclassified: 0 };
+  const categoryMaxima = { wallet_candidate: 0, known_program: 0, router_or_aggregator: 0, known_pool_vault: 0, unknown_address: 0, unclassified: 0 };
+  let classifiedUsd = 0;
+  for (const category of classes.values()) categoryCounts[category] += 1;
+  for (const [sender, volume] of totals) {
+    const category = classes.get(sender) ?? "unclassified";
+    if (category !== "unclassified") classifiedUsd += volume;
+    categoryMaxima[category] = Math.max(categoryMaxima[category], volume);
+  }
+  const totalSenderCount = classes.size;
+  const classifiedSenderCount = totalSenderCount - categoryCounts.unclassified;
+  const senderCoveragePct = totalSenderCount ? classifiedSenderCount / totalSenderCount * 100 : 0;
+  const classifiedUsdVolumeCoveragePct = totalUsd > 0 ? Math.min(100, classifiedUsd / totalUsd * 100) : 0;
+  const enoughClassification = senderCoveragePct >= 80 && classifiedUsdVolumeCoveragePct >= 80;
+  const walletShare = enoughClassification && categoryCounts.wallet_candidate > 0 && categoryMaxima.wallet_candidate > 0 && totalUsd > 0
+    ? categoryMaxima.wallet_candidate / totalUsd * 100 : null;
+  const infrastructureShare = enoughClassification && totalUsd > 0 &&
+    (categoryCounts.known_program + categoryCounts.router_or_aggregator + categoryCounts.known_pool_vault) > 0
+    ? Math.max(categoryMaxima.known_program, categoryMaxima.router_or_aggregator, categoryMaxima.known_pool_vault) / totalUsd * 100 : null;
+  const unknownShare = enoughClassification && categoryCounts.unknown_address > 0 && totalUsd > 0
+    ? categoryMaxima.unknown_address / totalUsd * 100 : null;
+  return {
+    ...analysis,
+    identifiedWalletTopSharePct: walletShare,
+    infrastructureSenderTopSharePct: infrastructureShare,
+    unknownSenderTopSharePct: unknownShare,
+    senderClassification: {
+      walletCandidates: categoryCounts.wallet_candidate,
+      knownPrograms: categoryCounts.known_program,
+      routerAggregators: categoryCounts.router_or_aggregator,
+      knownPoolVaults: categoryCounts.known_pool_vault,
+      unknownAddresses: categoryCounts.unknown_address,
+      unclassified: categoryCounts.unclassified,
+      classifiedSenderCount, totalSenderCount, senderCoveragePct, classifiedUsdVolumeCoveragePct,
+      note: `Classified ${classifiedSenderCount} of ${totalSenderCount} sampled sender addresses (${senderCoveragePct.toFixed(1)}%); classified senders account for ${classifiedUsdVolumeCoveragePct.toFixed(1)}% of sampled USD volume. RPC account classification is bounded to 2,000 unique sender addresses. A system-owned, non-executable, empty-data account is only a wallet candidate, not a verified person or beneficial owner. Executable accounts are programs. Router/aggregator and additional pool/vault labels require the local address registry. A wallet-candidate concentration percentage is withheld unless both address and USD-volume classification coverage reach 80% and at least one wallet candidate has observed USD volume.`
+    },
+  };
+}
 export function buildMarketIntegrityGraph(
   rows: any[], poolLabels: Map<string, string> = new Map(),
   marketContext?: { priceUsd: number | null; liquidityUsd: number | null; ohlcv: Array<{timestamp:number;open:number;high:number;low:number;close:number;volume:number}> },

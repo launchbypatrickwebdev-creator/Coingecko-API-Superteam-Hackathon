@@ -51,6 +51,7 @@ export interface WalletEndpointCheck {
   rows?: number;
   pagesFetched?: number;
   sampleCapReached?: boolean;
+  critical?: boolean;
   reason?: string;
 }
 export interface WalletRiskIndicator {

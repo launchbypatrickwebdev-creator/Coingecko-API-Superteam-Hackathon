@@ -1,8 +1,9 @@
 
-import { PublicKey } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
+import { PublicKey, SystemProgram } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, unpackMint, unpackAccount } from "@solana/spl-token";
 import { cgGet } from "./coingecko/client";
 import { getSolanaConnection } from "./solana/connection";
+import { getHeliusAssetMetadata, heliusConfigured, parseTransactionSignatures, scanParsedWalletHistory } from "./providers/helius";
 import type {
   WalletActivityItem, WalletCounterparty, WalletEndpointCheck, WalletGraph,
   WalletHolding, WalletInvestigation, WalletRiskIndicator,
@@ -379,7 +380,7 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
 
   const balanceAvailable = balancesResult.status === "fulfilled";
   const balancePayload = balanceAvailable ? balancesResult.value : null;
-  const rawHoldings = balanceAvailable ? balancePayload.rows : [];
+  const rawHoldings = balancePayload?.rows ?? [];
   const balanceAttributes = attrs(balancePayload?.raw?.data ?? balancePayload?.raw);
   const holdings = rawHoldings.map(row => normaliseHolding(row, network.id));
   const priced = holdings.filter(x => x.valueUsd !== null && x.valueUsd >= 0);
@@ -451,7 +452,7 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   const newestObservedActivityAt = [activityTimes.at(-1) ?? null, rpcNewest].filter(Boolean).sort((a, b) => Date.parse(b!) - Date.parse(a!))[0] ?? null;
 
   const endpointChecks: WalletEndpointCheck[] = [
-    { endpoint: "CoinGecko wallet balances", status: balanceAvailable ? "available" : "unavailable", rows: rawHoldings.length, ...(balanceAvailable ? { pagesFetched: balancePayload.pagesFetched, sampleCapReached: balancePayload.sampleCapReached } : { reason: errorMessage((balancesResult as PromiseRejectedResult).reason) }) },
+    { endpoint: "CoinGecko wallet balances", status: balancePayload ? "available" : "unavailable", rows: rawHoldings.length, ...(balancePayload ? { pagesFetched: balancePayload.pagesFetched, sampleCapReached: balancePayload.sampleCapReached } : { reason: balancesResult.status === "rejected" ? errorMessage(balancesResult.reason) : "Wallet balance response was empty." }) },
     { endpoint: "CoinGecko wallet trades", status: tradesAvailable ? "available" : "unavailable", rows: tradeRows.length, pagesFetched: tradeSample.pagesFetched, sampleCapReached: tradeSample.sampleCapReached, ...(!tradesAvailable ? { reason: errorMessage((tradesResult as PromiseRejectedResult).reason) } : {}) },
     { endpoint: "CoinGecko wallet transfers", status: transfersAvailable ? "available" : "unavailable", rows: transferRows.length, pagesFetched: transferSample.pagesFetched, sampleCapReached: transferSample.sampleCapReached, ...(!transfersAvailable ? { reason: errorMessage((transfersResult as PromiseRejectedResult).reason) } : {}) },
     { endpoint: "CoinGecko wallet PnL", status: pnlAvailable ? "available" : "unavailable", ...(!pnlAvailable ? { reason: errorMessage((pnlResult as PromiseRejectedResult).reason) } : {}) },
@@ -475,7 +476,7 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   if (!pnlAvailable) limitations.push("Realized and unrealized PnL are unavailable for this wallet/network/key combination.");
   if (!tradesAvailable) limitations.push("Trade behaviour cannot be fully assessed because the wallet trades endpoint was unavailable.");
   if (!transfersAvailable) limitations.push("Transfer relationships cannot be fully assessed because the wallet transfers endpoint was unavailable.");
-  if (tradeSample.sampleCapReached || transferSample.sampleCapReached || (balanceAvailable && balancePayload.sampleCapReached)) limitations.push("At least one wallet endpoint reached its three-page cap; the returned holdings/activity sample is not exhaustive.");
+  if (tradeSample.sampleCapReached || transferSample.sampleCapReached || Boolean(balancePayload?.sampleCapReached)) limitations.push("At least one wallet endpoint reached its three-page cap; the returned holdings/activity sample is not exhaustive.");
 
   const successfulEndpoints = endpointChecks.filter(x => x.status === "available").length;
   const totalEndpoints = endpointChecks.length;
@@ -566,6 +567,34 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
   ]);
   if (accountResult.status === "fulfilled") accountInfo = accountResult.value;
   else rpcErrors.push("Account lookup: " + errorMessage(accountResult.reason));
+  if (accountInfo) {
+    const accountOwnerProgram = accountInfo.owner?.toBase58?.();
+    if (accountOwnerProgram === TOKEN_PROGRAM_ID.toBase58() || accountOwnerProgram === TOKEN_2022_PROGRAM_ID.toBase58()) {
+      try {
+        const programId = accountInfo.owner;
+        try {
+          const tokenAccount = unpackAccount(owner, accountInfo, programId);
+          throw new Error(`ADDRESS_IS_TOKEN_ACCOUNT:${tokenAccount.owner.toBase58()}`);
+        } catch (error) {
+          if (error instanceof Error && error.message === "ADDRESS_IS_TOKEN_ACCOUNT") throw error;
+        }
+        try {
+          unpackMint(owner, accountInfo, programId);
+          throw new Error("ADDRESS_IS_TOKEN_MINT");
+        } catch (error) {
+          if (error instanceof Error && error.message === "ADDRESS_IS_TOKEN_MINT") throw error;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message === "ADDRESS_IS_TOKEN_MINT") {
+          throw new Error("This Solana address is a token mint, not a wallet. Open Token Intelligence and investigate this mint address instead.");
+        }
+        if (error instanceof Error && error.message.startsWith("ADDRESS_IS_TOKEN_ACCOUNT:")) {
+          const tokenOwner = error.message.split(":")[1] || "unresolved";
+          throw new Error(`This Solana address is a token account, not a wallet. Its on-chain owner/authority is ${tokenOwner}. Investigate that owner address in Wallet Intelligence; it may be a wallet or a program-controlled authority.`);
+        }
+      }
+    }
+  }
   if (signaturesResult.status === "fulfilled") signatures = signaturesResult.value;
   else rpcErrors.push("Signature history: " + errorMessage(signaturesResult.reason));
   if (nativeBalanceResult.status === "fulfilled") nativeLamports = nativeBalanceResult.value;
@@ -615,39 +644,72 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
       balance: amount, priceUsd: null, valueUsd: null, reserveUsd: null, sharePct: null,
     });
   }
-  const priceAddresses = [...new Set(holdings.map(x => x.address).filter(Boolean))].slice(0, 30);
+  const allPriceAddresses = [...new Set(holdings.map(x => x.address).filter(Boolean))];
+  const priceAddresses = allPriceAddresses.slice(0, 120);
   let priceEndpointStatus: "available" | "unavailable" = "unavailable";
   let priceEndpointReason: string | undefined;
   let pricedHoldingCount = 0;
-  if (priceAddresses.length) {
+  let priceBatchesSucceeded = 0;
+  const priceBatchErrors: string[] = [];
+  for (let i = 0; i < priceAddresses.length; i += 30) {
+    const batch = priceAddresses.slice(i, i + 30);
     try {
       const pricePayload: any = await cgGet(
-        `/onchain/simple/networks/solana/token_price/${priceAddresses.map(encodeURIComponent).join(",")}`,
+        `/onchain/simple/networks/solana/token_price/${batch.map(encodeURIComponent).join(",")}`,
         { include_total_reserve_in_usd: "true", include_24hr_vol: "true", include_24hr_price_change: "true" },
       );
+      priceBatchesSucceeded++;
       const attributes = attrs(pricePayload?.data ?? pricePayload);
       const prices = attributes?.token_prices ?? {};
       const reserves = attributes?.total_reserve_in_usd ?? {};
       for (const holding of holdings) {
+        if (!batch.includes(holding.address)) continue;
         const key = holding.address.toLowerCase();
         const price = asNumber(prices[key], prices[holding.address]);
         const reserve = asNumber(reserves[key], reserves[holding.address]);
-        if (price !== null) {
+        if (price !== null && holding.priceUsd === null) {
           holding.priceUsd = price;
           holding.valueUsd = holding.balance !== null ? Number(holding.balance) * price : null;
-          if (holding.valueUsd !== null && Number.isFinite(holding.valueUsd)) pricedHoldingCount++;
         }
         if (reserve !== null) holding.reserveUsd = reserve;
       }
-      priceEndpointStatus = "available";
-      if (holdings.length > priceAddresses.length) limitations.push(`CoinGecko token-price enrichment was limited to ${priceAddresses.length} distinct token addresses; ${holdings.length - priceAddresses.length} holding(s) were not price-checked.`);
     } catch (error) {
-      priceEndpointReason = errorMessage(error);
-      limitations.push(`CoinGecko token-price enrichment was unavailable: ${priceEndpointReason}. Raw Solana balances remain available without USD valuation.`);
+      priceBatchErrors.push(errorMessage(error));
     }
+  }
+  pricedHoldingCount = holdings.filter((holding) => holding.priceUsd !== null).length;
+  priceEndpointStatus = priceBatchesSucceeded ? "available" : "unavailable";
+  if (priceBatchErrors.length) priceEndpointReason = priceBatchErrors.join("; ");
+  if (priceAddresses.length) {
+    if (priceBatchesSucceeded) limitations.push(`CoinGecko token-price enrichment checked ${priceAddresses.length} distinct token addresses in batches of up to 30; ${priceBatchErrors.length} batch(es) failed.`);
+    else limitations.push(`CoinGecko token-price enrichment was unavailable: ${priceEndpointReason ?? "No successful price response."}. Raw balances remain available without USD valuation.`);
   } else {
     priceEndpointReason = "No non-empty token holdings were returned for price enrichment.";
   }
+  if (allPriceAddresses.length > priceAddresses.length) limitations.push(`CoinGecko token-price enrichment was capped at ${priceAddresses.length} of ${allPriceAddresses.length} distinct token addresses; ${allPriceAddresses.length - priceAddresses.length} were not checked by CoinGecko.`);
+  let heliusMetadataCount = 0;
+  let heliusPriceCount = 0;
+  if (heliusConfigured()) {
+    try {
+      const metadata = await getHeliusAssetMetadata(holdings.filter((x) => x.tokenType !== "native").map((x) => x.address));
+      for (const holding of holdings) {
+        const row = metadata.get(holding.address);
+        if (!row) continue;
+        if (row.name && !holding.name) { holding.name = row.name; heliusMetadataCount++; }
+        if (row.symbol && (!holding.symbol || holding.symbol.toLowerCase().includes("unknown"))) { holding.symbol = row.symbol; heliusMetadataCount++; }
+        if (holding.priceUsd === null && row.priceUsd !== null) {
+          holding.priceUsd = row.priceUsd;
+          holding.valueUsd = holding.balance !== null ? Number(holding.balance) * row.priceUsd : null;
+          if (holding.valueUsd !== null && Number.isFinite(holding.valueUsd)) heliusPriceCount++;
+        }
+      }
+    } catch (error) {
+      limitations.push(`Helius DAS token metadata enrichment was unavailable: ${errorMessage(error)}.`);
+    }
+  }
+  if (heliusMetadataCount) limitations.push(`Helius DAS supplied metadata fields for ${heliusMetadataCount} holding field(s); metadata is not treated as proof of price or liquidity.`);
+  if (heliusPriceCount) limitations.push(`Helius DAS supplied price enrichment for ${heliusPriceCount} holding(s) not priced by CoinGecko; provider price timestamps and coverage may differ.`);
+
   const pricedHoldingsValueUsd = holdings.reduce((sum, item) => sum + (item.valueUsd ?? 0), 0);
   const hasAnyPricedHolding = holdings.some(item => item.valueUsd !== null);
   const portfolioValueUsd = hasAnyPricedHolding ? pricedHoldingsValueUsd : null;
@@ -661,12 +723,40 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
   const signatureTimes = signatures.map(x => x.blockTime).filter((x: unknown): x is number => typeof x === "number").sort((a: number,b: number)=>a-b);
   const rpcOldest = signatureTimes.length ? new Date(signatureTimes[0] * 1000).toISOString() : null;
   const rpcNewest = signatureTimes.length ? new Date(signatureTimes[signatureTimes.length-1] * 1000).toISOString() : null;
-  const parsedTransactions = signaturesResult.status === "rejected"
+  let parsedTransactions: any[] | null = signaturesResult.status === "rejected"
     ? null
     : signatures.length
       ? await connection.getParsedTransactions(signatures.slice(0, 40).map(x => x.signature), { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null)
       : [];
-  if (parsedTransactions === null) limitations.push("Solana RPC returned signatures but parsed transaction details were unavailable.");
+  if (parsedTransactions && signatures.length && parsedTransactions.every((row) => row === null)) {
+    parsedTransactions = null;
+  }
+  if (parsedTransactions === null) limitations.push("Solana RPC returned signatures but parsed transaction details were unavailable or every returned transaction detail was null.");
+
+  let heliusParsedRows: any[] | null = null;
+  let heliusScanPage: Awaited<ReturnType<typeof scanParsedWalletHistory>> | null = null;
+  let heliusError: string | null = null;
+  let heliusParsePartial = false;
+  if (heliusConfigured()) {
+    try {
+      if (signatures.length) {
+        const requestedSignatures = signatures.slice(0, 40).map((row) => row.signature);
+        const parsed = await parseTransactionSignatures(requestedSignatures);
+        const usable = parsed.filter((row) => row && typeof row === "object");
+        if (!usable.length) throw new Error("Helius returned no parsed transaction records for the sampled signatures.");
+        heliusParsedRows = usable;
+        heliusParsePartial = usable.length < requestedSignatures.length;
+        limitations.push(`Helius Parsed Events decoded ${usable.length} of ${requestedSignatures.length} sampled Solana signatures. ${heliusParsePartial ? "Some signature details were not returned." : ""} ${signatures.length > requestedSignatures.length ? "The RPC signature sample contained more rows than were sent to Helius." : "This is a bounded recent sample, not lifetime history."}`);
+      } else if (signaturesResult.status === "rejected") {
+        heliusScanPage = await scanParsedWalletHistory(address, 50);
+        heliusParsedRows = (heliusScanPage.data ?? []).filter((row) => row && typeof row === "object");
+        limitations.push(`RPC signature lookup failed; Helius Parsed Events Scan returned ${heliusParsedRows.length} parsed transactions after scanning ${heliusScanPage.scan?.scannedTransactions ?? "an unspecified number"} records. ${heliusScanPage.scan?.stoppedOn === "budget" ? "The provider scan budget was reached; older activity may remain." : "This is a bounded recent sample, not lifetime history."}`);
+      }
+    } catch (error) {
+      heliusError = errorMessage(error);
+      limitations.push(`Helius Parsed Events was configured but unavailable: ${heliusError}.`);
+    }
+  }
 
   const feed: WalletActivityItem[] = [];
   const transferCounterparties = new Map<string, { count: number; lastSeen: string | null }>();
@@ -740,16 +830,109 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
     try {
       const result = await connection.getParsedAccountInfo(new PublicKey(tokenAccount), "confirmed");
       const parsedOwner = (result.value?.data as any)?.parsed?.info?.owner;
-      return typeof parsedOwner === "string" ? [tokenAccount, parsedOwner] as const : null;
+      if (typeof parsedOwner === "string") return [tokenAccount, parsedOwner] as const;
+      if (result.value?.owner?.equals?.(SystemProgram.programId)) return [tokenAccount, tokenAccount] as const;
+      return null;
     } catch { return null; }
   }));
   const accountOwner = new Map(resolvedAccounts.filter((x): x is readonly [string,string] => Boolean(x)));
-  // Add transfer counterparties only when the token-account owner is resolvable.
-  for (const tokenAccount of accountCandidates) {
-    const resolvedOwner = accountOwner.get(tokenAccount);
-    if (!resolvedOwner || resolvedOwner === address) continue;
-    // The candidate was observed in a wallet transaction; it is an account
-    // participant, but direction is not asserted without a decoded owner edge.
+  // Add counterparties only when both sides resolve to wallet/system owners.
+  for (const transfer of parsedTransfers) {
+    const sourceOwner = transfer.source ? accountOwner.get(transfer.source) : null;
+    const destinationOwner = transfer.destination ? accountOwner.get(transfer.destination) : null;
+    const other = sourceOwner === address ? destinationOwner
+      : destinationOwner === address ? sourceOwner : null;
+    if (!other || other === address) continue;
+    const prior = transferCounterparties.get(other) || { count: 0, lastSeen: transfer.blockTime };
+    prior.count++;
+    prior.lastSeen = transfer.blockTime || prior.lastSeen;
+    transferCounterparties.set(other, prior);
+  }
+
+  let heliusParsedCount = 0;
+  let heliusSwapCount = 0;
+  let heliusBuyCount = 0;
+  let heliusSellCount = 0;
+  let heliusTransferCount = 0;
+  if (heliusParsedRows?.length) {
+    const heliusCounterparties = new Map<string, { count: number; lastSeen: string | null }>();
+    for (const tx of heliusParsedRows) {
+      if (!tx || typeof tx !== "object") continue;
+      heliusParsedCount++;
+      const signature = asString(tx.signature);
+      const timeRaw = tx.timestamp ?? tx.blockTime ?? tx.block_time;
+      const time = typeof timeRaw === "number"
+        ? new Date((timeRaw < 10_000_000_000 ? timeRaw * 1000 : timeRaw)).toISOString()
+        : timestamp({ timestamp: timeRaw });
+      const tokenTransfers = Array.isArray(tx.tokenTransfers) ? tx.tokenTransfers : Array.isArray(tx.token_transfers) ? tx.token_transfers : [];
+      const nativeTransfers = Array.isArray(tx.nativeTransfers) ? tx.nativeTransfers : Array.isArray(tx.native_transfers) ? tx.native_transfers : [];
+      const txTransfers = [...tokenTransfers, ...nativeTransfers];
+      let primaryToken: string | null = null;
+      let primarySymbol: string | null = null;
+      let primaryAmount: string | null = null;
+      let direction: WalletActivityItem["kind"] = "unknown";
+      for (const transfer of txTransfers) {
+        const from = asString(transfer?.fromUserAccount ?? transfer?.from_user_account ?? transfer?.from);
+        const to = asString(transfer?.toUserAccount ?? transfer?.to_user_account ?? transfer?.to);
+        const mint = asString(transfer?.mint ?? transfer?.tokenMint);
+        const amount = asText(transfer?.tokenAmount ?? transfer?.amount);
+        const isIn = to === address;
+        const isOut = from === address;
+        if (isIn || isOut) {
+          heliusTransferCount++;
+          if (isIn && !isOut) direction = "transfer_in";
+          if (isOut && !isIn) direction = "transfer_out";
+          if (!primaryToken && mint) { primaryToken = mint; primaryAmount = amount; }
+          const other = isIn ? from : to;
+          if (other && other !== address) {
+            const old = heliusCounterparties.get(other) || { count: 0, lastSeen: time };
+            old.count++;
+            old.lastSeen = time || old.lastSeen;
+            heliusCounterparties.set(other, old);
+          }
+        }
+      }
+      const summaryType = String(tx?.summary?.type ?? tx?.type ?? "").toLowerCase();
+      const parsedData = tx?.summary?.parsedData ?? tx?.parsedData ?? {};
+      const isSwap = summaryType.includes("swap") || Boolean(parsedData?.input_mint && parsedData?.output_mint);
+      if (isSwap) {
+        heliusSwapCount++;
+        const quoteMints = new Set([
+          "So11111111111111111111111111111111111111112",
+          "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+        ]);
+        const inputMint = asString(parsedData?.input_mint);
+        const outputMint = asString(parsedData?.output_mint);
+        if (outputMint) primaryToken = outputMint;
+        const walletSentInput = tokenTransfers.some((transfer: any) =>
+          (transfer?.fromUserAccount ?? transfer?.from_user_account) === address
+          && (!inputMint || transfer?.mint === inputMint));
+        const walletReceivedOutput = tokenTransfers.some((transfer: any) =>
+          (transfer?.toUserAccount ?? transfer?.to_user_account) === address
+          && (!outputMint || transfer?.mint === outputMint));
+        if (walletSentInput && walletReceivedOutput && inputMint && quoteMints.has(inputMint)) { direction = "buy"; heliusBuyCount++; }
+        else if (walletSentInput && walletReceivedOutput && outputMint && quoteMints.has(outputMint)) { direction = "sell"; heliusSellCount++; }
+        else direction = "unknown";
+      }
+      if (signature) {
+        const duplicateIndex = feed.findIndex((item) => item.transactionHash === signature);
+        if (duplicateIndex >= 0) feed.splice(duplicateIndex, 1);
+      }
+      feed.push({
+        id: signature ?? `helius-${heliusParsedCount}`,
+        kind: direction, timestamp: time, token: primaryToken,
+        symbol: primarySymbol, amount: primaryAmount, volumeUsd: null,
+        counterparty: null, transactionHash: signature, poolAddress: null, anomalous: false,
+      });
+    }
+    transferCounterparties.clear();
+    for (const [counterparty, item] of heliusCounterparties) {
+      const old = transferCounterparties.get(counterparty) || { count: 0, lastSeen: item.lastSeen };
+      old.count += item.count;
+      old.lastSeen = item.lastSeen || old.lastSeen;
+      transferCounterparties.set(counterparty, old);
+    }
   }
 
   const counterparties: WalletCounterparty[] = [...transferCounterparties.entries()].map(([counterparty, item]) => ({
@@ -759,13 +942,13 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
   })).sort((a,b)=>b.totalObservations-a.totalObservations).slice(0,100);
 
   const nodes: WalletGraph["nodes"] = [
-    { id: address, type: "wallet", activityCount: signatures.length },
-    ...rankedHoldings.slice(0,60).map(x => ({ id: x.address, type: "asset" as const, activityCount: 1 })),
+    { id: address, type: "wallet", activityCount: Math.max(signatures.length, heliusParsedCount) },
+    ...rankedHoldings.filter((x) => x.address !== address).slice(0,60).map(x => ({ id: x.address, type: "asset" as const, activityCount: 1 })),
     ...counterparties.slice(0,50).map(x => ({ id: x.address, type: "counterparty" as const, activityCount: x.totalObservations })),
     ...feed.filter(x => x.transactionHash).slice(0,50).map(x => ({ id: x.transactionHash!, type: "transaction" as const, activityCount: 1 })),
   ];
   const edges: WalletGraph["edges"] = [
-    ...rankedHoldings.slice(0,60).map(x => ({ from: address, to: x.address, type: "holds" as const, count: 1 })),
+    ...rankedHoldings.filter((x) => x.address !== address).slice(0,60).map(x => ({ from: address, to: x.address, type: "holds" as const, count: 1 })),
     ...counterparties.slice(0,50).map(x => ({ from: address, to: x.address, type: "transfer" as const, count: x.transferCount })),
     ...feed.filter(x => x.transactionHash).slice(0,50).map(x => ({ from: address, to: x.transactionHash!, type: "observed_transaction" as const, count: 1 })),
     ...feed.filter(x => x.transactionHash && x.token).slice(0,50).map(x => ({ from: x.transactionHash!, to: x.token!, type: "trade" as const, count: 1 })),
@@ -813,11 +996,31 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
     { endpoint: "Solana RPC native SOL balance", status: nativeBalanceResult.status === "fulfilled" ? "available" : "unavailable", rows: 1, ...(nativeBalanceResult.status === "rejected" ? { reason: errorMessage(nativeBalanceResult.reason) } : {}) },
     { endpoint: "Solana RPC SPL token accounts", status: legacyResult.status === "fulfilled" ? "available" : "unavailable", rows: legacyResult.status === "fulfilled" ? legacyResult.value.value.length : 0, ...(legacyResult.status === "rejected" ? { reason: errorMessage(legacyResult.reason) } : {}) },
     { endpoint: "Solana RPC Token-2022 accounts", status: token2022Result.status === "fulfilled" ? "available" : "unavailable", rows: token2022Result.status === "fulfilled" ? token2022Result.value.value.length : 0, ...(token2022Result.status === "rejected" ? { reason: errorMessage(token2022Result.reason) } : {}) },
-    { endpoint: "Solana RPC signatures and parsed transactions", status: signaturesResult.status === "fulfilled" && parsedTransactions !== null ? "available" : "unavailable", rows: parsedCount, ...((signaturesResult.status === "rejected" || parsedTransactions === null) ? { reason: signaturesResult.status === "rejected" ? errorMessage(signaturesResult.reason) : "Parsed transaction lookup failed." } : {}) },
-    { endpoint: "CoinGecko Solana token-price enrichment", status: priceEndpointStatus, rows: pricedHoldingCount, sampleCapReached: holdings.length > priceAddresses.length, ...(priceEndpointReason ? { reason: priceEndpointReason } : {}) },
+    { endpoint: "Solana RPC signatures and parsed transactions", status: signaturesResult.status === "fulfilled" && parsedTransactions !== null ? "available" : "unavailable", rows: parsedCount, critical: true, ...((signaturesResult.status === "rejected" || parsedTransactions === null) ? { reason: signaturesResult.status === "rejected" ? errorMessage(signaturesResult.reason) : "RPC parsed transaction lookup failed." } : {}) },
+    ...(heliusConfigured() && (signatures.length > 0 || signaturesResult.status === "rejected") ? [{
+      endpoint: "Helius Parsed Events transaction decoding",
+      status: heliusParsedRows?.length || heliusScanPage ? "available" as const : "unavailable" as const,
+      rows: heliusParsedCount, critical: true,
+      sampleCapReached: Boolean(heliusParsePartial || signatures.length > 40 || heliusScanPage?.paginationToken
+        || heliusScanPage?.scan?.stoppedOn === "budget" || heliusScanPage?.scan?.stoppedOn === "limit"),
+      ...(!heliusParsedRows?.length && !heliusScanPage ? { reason: heliusError || "No parsed transaction records were returned." } : {}),
+    }] : []),
+    { endpoint: "CoinGecko Solana token-price enrichment", status: priceEndpointStatus, rows: pricedHoldingCount, sampleCapReached: allPriceAddresses.length > priceAddresses.length, ...(priceEndpointReason ? { reason: priceEndpointReason } : {}) },
+    ...(heliusConfigured() ? [{ endpoint: "Helius DAS metadata and price enrichment", status: heliusMetadataCount || heliusPriceCount ? "available" as const : "unavailable" as const, rows: heliusMetadataCount + heliusPriceCount, ...(!(heliusMetadataCount || heliusPriceCount) ? { reason: "No additional Helius metadata or price fields were returned." } : {}) }] : []),
   ];
   const totalEndpoints = endpointChecks.length;
   const successfulEndpoints = endpointChecks.filter(x => x.status === "available").length;
+  const weightedTotal = endpointChecks.reduce((sum, item) => sum + (item.critical ? 2 : 1), 0);
+  const weightedSuccess = endpointChecks.reduce((sum, item) => sum + (item.status === "available" ? (item.critical ? 2 : 1) : 0), 0);
+  const criticalHistoryAvailable = Boolean(heliusParsedRows?.length) || heliusScanPage !== null || parsedCount > 0
+    || (signaturesResult.status === "fulfilled" && signatures.length === 0);
+  const rpcParsedSamplePartial = signatures.length > 0 && parsedCount < Math.min(signatures.length, 40);
+  const heliusScanPartial = Boolean(heliusScanPage?.paginationToken
+    || heliusScanPage?.scan?.stoppedOn === "budget" || heliusScanPage?.scan?.stoppedOn === "limit");
+  const criticalHistoryPartial = rpcParsedSamplePartial || heliusParsePartial || heliusScanPartial || signatures.length > 40;
+  const weightedScore = weightedTotal ? Math.round(weightedSuccess / weightedTotal * 100) : 0;
+  const coverageScore = !criticalHistoryAvailable ? Math.min(65, weightedScore)
+    : criticalHistoryPartial ? Math.min(75, weightedScore) : weightedScore;
   return {
     schemaVersion: "1.0", address, network, observedAt: new Date().toISOString(),
     account: {
@@ -839,14 +1042,23 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
       ...(!(nativeBalanceResult.status === "fulfilled" || legacyResult.status === "fulfilled" || token2022Result.status === "fulfilled") ? { reason: rpcError ?? "Solana balance endpoints unavailable." } : {}),
     },
     activity: {
-      transfersStatus: parsedTransactions === null ? "unavailable" : "available",
-      tradesStatus: "unavailable", pnlStatus: "unavailable",
-      transferCount: transferInstructionCount,
-      tradeCount: swapCandidateCount,
+      transfersStatus: parsedTransactions === null && !heliusParsedRows?.length && !heliusScanPage ? "unavailable" : "available",
+      tradesStatus: heliusParsedRows?.length || heliusScanPage ? "available" : "unavailable", pnlStatus: "unavailable",
+      transferCount: heliusParsedRows?.length ? heliusTransferCount : transferInstructionCount,
+      tradeCount: heliusParsedRows?.length ? heliusSwapCount : swapCandidateCount,
       transferPagesFetched: 0, tradePagesFetched: 0,
-      transferSampleCapReached: signatures.length >= TX_SAMPLE,
-      tradeSampleCapReached: signatures.length >= TX_SAMPLE,
-      buyCount: 0, sellCount: 0, unknownTradeSideCount: swapCandidateCount,
+      transferSampleCapReached: heliusParsedRows?.length
+        ? Boolean(signatures.length > 40 || heliusScanPage?.paginationToken
+          || heliusScanPage?.scan?.stoppedOn === "budget" || heliusScanPage?.scan?.stoppedOn === "limit")
+        : signatures.length > 40 || signatures.length >= TX_SAMPLE,
+      tradeSampleCapReached: heliusParsedRows?.length
+        ? Boolean(signatures.length > 40 || heliusScanPage?.paginationToken
+          || heliusScanPage?.scan?.stoppedOn === "budget" || heliusScanPage?.scan?.stoppedOn === "limit")
+        : signatures.length > 40 || signatures.length >= TX_SAMPLE,
+      buyCount: heliusBuyCount, sellCount: heliusSellCount,
+      unknownTradeSideCount: heliusParsedRows?.length
+        ? Math.max(0, heliusSwapCount - heliusBuyCount - heliusSellCount)
+        : swapCandidateCount,
       buyVolumeUsd: null, sellVolumeUsd: null, buyUsdCoverageCount: 0, sellUsdCoverageCount: 0,
       repeatedTransferCounterparties: counterparties.filter(x => x.transferCount > 1).length,
       largestCounterpartyTransferSharePct: null, repeatedTradeCounterparties: 0,
@@ -858,10 +1070,14 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
     counterparties, relationshipGraph: { nodes, edges: edges.slice(0,200), sampleOnly: true },
     riskIndicators, endpointChecks,
     coverage: {
-      score: Math.round(successfulEndpoints / totalEndpoints * 100),
-      label: successfulEndpoints / totalEndpoints >= .8 ? "high" : successfulEndpoints / totalEndpoints >= .5 ? "moderate" : "low",
+      score: coverageScore,
+      label: coverageScore >= 80 && criticalHistoryAvailable ? "high" : coverageScore >= 50 ? "moderate" : "low",
       successfulEndpoints, totalEndpoints,
-      notes: endpointChecks.filter(x => x.status === "unavailable").map(x => `${x.endpoint}: ${x.reason ?? "Unavailable"}`),
+      notes: [
+        ...endpointChecks.filter(x => x.status === "unavailable").map(x => `${x.endpoint}: ${x.reason ?? "Unavailable"}`),
+        ...(!criticalHistoryAvailable ? ["Critical transaction-history parsing is unavailable; overall coverage is capped at 65% regardless of other successful endpoints."] : []),
+        ...(criticalHistoryPartial ? ["Critical transaction-history parsing is partial or sample-capped; overall coverage is capped at 75%."] : []),
+      ],
     },
     limitations,
   };

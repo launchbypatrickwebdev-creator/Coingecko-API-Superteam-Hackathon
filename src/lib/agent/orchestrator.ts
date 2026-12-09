@@ -2,10 +2,12 @@ import type { AssessmentPolicy, MarketData, TransactionIntent, TransactionIntell
 import { buildAssessment } from "../assessment";
 import { emptyMarket, recordEndpointFailure, recordEndpointSuccess } from "../coingecko";
 import { summarizeOhlcv } from "../coingecko/history";
-import { analyzeTrades, buildMarketIntegrityGraph, deduplicateTradeRows } from "../coingecko/trades";
+import { analyzeTrades, applySenderClassification, buildMarketIntegrityGraph, deduplicateTradeRows } from "../coingecko/trades";
+import { classifySampleSenders } from "../solana/sender-classification";
 import { assessTransactionIntent, buildRiskScenarios } from "../intelligence/transaction-engine";
 import { createResearchPlan, setStep } from "./research-planner";
 import { researchTools } from "./tool-registry";
+import { getBitquerySolanaHolders } from "../providers/bitquery";
 
 async function optional<T>(work:()=>Promise<T>):Promise<{ok:true;value:T}|{ok:false;reason:string}>{
   try{return {ok:true,value:await work()};}catch(error){return {ok:false,reason:error instanceof Error?error.message:"Follow-up research failed."};}
@@ -15,7 +17,7 @@ function shouldCheckHolderTrend(market:MarketData){
 }
 function shouldInspectPoolTrades(market:MarketData){
   const history=summarizeOhlcv(market.ohlcv);
-  const turnover=market.liquidityUsd&&market.volume24hUsd!==null?market.volume24hUsd/market.liquidityUsd:null;
+  const turnover=market.poolComparison?.reconciliationStatus==="reconciled"&&market.liquidityUsd&&market.volume24hUsd!==null?market.volume24hUsd/market.liquidityUsd:null;
   const trades=market.tradeAnalysis;
   const tradeSignal=Boolean(trades&&(trades.sampleCapReached||trades.flaggedAnomalousCount>0
     ||(trades.topSenderVolumeSharePct??0)>=45||(trades.repeatedAddressPairCount??0)>0
@@ -33,23 +35,121 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
   const identityEndpoint=`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}`;
   const identitySucceeded=market.successfulEndpoints.includes(identityEndpoint) && Boolean(market.name || market.symbol || market.priceUsd !== null);
   setStep(steps,"asset_identity",identitySucceeded?"completed":"failed",identitySucceeded?"Token identity resolved through CoinGecko.":market.unavailableEndpoints.find(x=>x.endpoint===identityEndpoint)?.reason??"Token identity was not returned.");
-  setStep(steps,"solana_mint",solana.mintVerified?"completed":"failed",solana.error??"Mint decoded and verified.");
-  setStep(steps,"pool_comparison",market.topPools.length?"completed":"unavailable",`${market.topPools.length} indexed pools returned.`);
+  const mintOptionalMissing = solana.mintVerified && (
+    solana.largestAccounts.length === 0 || solana.authorityHistoryCoverage === "unavailable"
+    || Boolean(solana.authorityHistoryNote)
+  );
+  setStep(steps,"solana_mint",!solana.mintVerified?"failed":mintOptionalMissing?"partial":"completed",
+    solana.error ? `Current mint state verified. Optional checks: ${solana.error}` : mintOptionalMissing
+      ? "Current mint state verified; largest-account and/or bounded authority-history follow-ups remain partial."
+      : "Mint decoded and current state verified.");
+  setStep(steps,"pool_comparison",market.poolComparison?.reconciliationStatus==="unverified_pool_identity"?"unavailable"
+    : market.poolComparison?.reconciliationStatus==="reconciled"?"completed":"partial",`${market.topPools.length} pool records returned; ${market.poolComparison?.verifiedPoolCount??0} identity-verified. Reconciliation: ${market.poolComparison?.reconciliationStatus??"unavailable"}.`);
   setStep(steps,"historical_ohlcv",market.ohlcv.length>=2?"completed":"unavailable",`${market.ohlcv.length} daily candles returned.`);
-  setStep(steps,"holder_distribution",market.holderData?.top10Percent!==null&&market.holderData?.top10Percent!==undefined?"completed":"unavailable",market.holderData?`${market.holderData.count??market.holderData.topHolderPercentages.length} provider holder rows returned.`:"Holder endpoint unavailable.");
-  setStep(steps,"trade_patterns",market.tradeAnalysis?"completed":"unavailable",market.tradeAnalysis?`${market.tradeAnalysis.sampleSize} token-level trades sampled.`:"No usable trade sample returned.");
+  setStep(steps,"holder_distribution",market.holderData?.top10Percent!==null&&market.holderData?.top10Percent!==undefined?"completed":market.holderData?"partial":"unavailable",market.holderData?`${market.holderData.count??market.holderData.topHolderPercentages.length} provider holder rows returned; top-10 share ${market.holderData.top10Percent===null?"not established":"available"}.`:"Holder endpoint unavailable.");
+  if (process.env.BITQUERY_API_KEY && solana.mintVerified && solana.decimals !== null) {
+    toolsInvoked.push("bitquerySolanaHolderResearch");
+    const holderResult = await optional(() => getBitquerySolanaHolders(
+      mint, solana.decimals!, solana.supplyUi === null ? null : Number(solana.supplyUi),
+    ));
+    if (holderResult.ok) {
+      const result = holderResult.value;
+      const bitqueryHolderData = {
+        count: result.uniqueHolders,
+        topHolderPercentages: result.holders.slice(0, 10).map((row) => row.percentageOfSupply).filter((value): value is number => value !== null),
+        top10Percent: result.top10Percent,
+        top10MetricType: result.top10Percent === null ? undefined : "wallet_owner" as const,
+        source: result.source,
+        providerOwnerAddresses: result.holders.map((row) => row.owner),
+        providerOwnerCount: result.uniqueHolders,
+        providerOwners: result.holders.map((row) => ({
+          owner: row.owner, balance: row.balance, percentageOfSupply: row.percentageOfSupply,
+          tokenAccountCount: row.tokenAccountCount,
+        })),
+        distributionSnapshotStatus: result.top10Percent === null ? "unavailable" as const : "available" as const,
+        historicalSnapshot: result.historySnapshot,
+        sampleCapReached: result.sampleCapReached,
+        limitations: [result.note],
+      };
+      const priorHolderData = market.holderData;
+      market.holderData = priorHolderData?.top10Percent !== null && priorHolderData?.top10Percent !== undefined
+        && result.top10Percent === null
+        ? {
+          ...priorHolderData,
+          source: `${priorHolderData.source}; Bitquery ${result.source} (partial supplementary sample)`,
+          top10MetricType: priorHolderData.top10MetricType ?? "provider_holder_rows" as const,
+          providerOwnerAddresses: bitqueryHolderData.providerOwnerAddresses,
+          providerOwnerCount: bitqueryHolderData.providerOwnerCount,
+          providerOwners: bitqueryHolderData.providerOwners,
+          historicalSnapshot: result.historySnapshot,
+          sampleCapReached: result.sampleCapReached,
+          limitations: [...(priorHolderData.limitations ?? []), result.note],
+        }
+        : bitqueryHolderData;
+      if (result.historySnapshot && result.historySnapshot.uniqueHolders > 0 && result.uniqueHolders > 0 && !result.sampleCapReached) {
+        const now = Math.floor(Date.parse(result.asOf) / 1000);
+        const then = Math.floor(Date.parse(result.historySnapshot.asOf) / 1000);
+        market.holderTrend = {
+          observations: 2, firstCount: result.historySnapshot.uniqueHolders, latestCount: result.uniqueHolders,
+          changePct: result.historySnapshot.uniqueHolders > 0
+            ? (result.uniqueHolders - result.historySnapshot.uniqueHolders) / result.historySnapshot.uniqueHolders * 100 : null,
+          points: [{ timestamp: then, count: result.historySnapshot.uniqueHolders }, { timestamp: now, count: result.uniqueHolders }],
+        };
+      }
+      solana.ownerConcentration = {
+        uniqueOwners: result.uniqueHolders,
+        source: result.source,
+        top10OwnerPercent: result.top10Percent,
+        top20OwnerPercent: result.top20Percent,
+        owners: result.holders.slice(0, 20).map((row) => ({
+          owner: row.owner, amount: String(row.balance), percentageOfSupply: row.percentageOfSupply,
+          tokenAccountCount: row.tokenAccountCount,
+        })),
+        coverage: !result.historical || result.sampleCapReached ? "partial" : result.holders.length ? "complete_for_returned_accounts" : "unavailable",
+        note: result.note,
+      };
+      recordEndpointSuccess(market, "Bitquery Solana holder reconstruction");
+      setStep(steps, "holder_distribution", result.top10Percent !== null ? "completed" : "partial",
+        `${result.uniqueHolders} resolved wallet-owner rows from ${result.source}. ${result.note}`);
+      setStep(steps, "owner_aggregation", !result.historical || result.sampleCapReached
+        ? result.holders.length ? "partial" : "unavailable"
+        : result.holders.length ? "completed" : "unavailable",
+        `${result.holders.length} owner rows resolved and aggregated. ${result.note}`);
+      const historySnapshot = result.historySnapshot;
+      const hasComparableHolderSnapshots = Boolean(historySnapshot && historySnapshot.uniqueHolders > 0
+        && result.uniqueHolders > 0 && !result.sampleCapReached);
+      setStep(steps, "holder_distribution_history", hasComparableHolderSnapshots ? "completed" : "unavailable",
+        hasComparableHolderSnapshots && historySnapshot
+          ? `Dated owner-distribution snapshot reconstructed at ${historySnapshot.asOf}; provider query cap not reached.`
+          : "A complete dated owner-distribution snapshot could not be established.");
+      if (market.holderTrend && result.historySnapshot) setStep(steps, "holder_trend", "completed",
+        `Holder count changed from ${result.historySnapshot.uniqueHolders} to ${result.uniqueHolders} across the dated snapshots; this is not beneficial ownership evidence.`);
+    } else {
+      recordEndpointFailure(market, "Bitquery Solana holder reconstruction", holderResult.reason);
+      setStep(steps, "holder_distribution", "partial", `CoinGecko holder data remains provider-limited; Bitquery unavailable: ${holderResult.reason}`);
+      setStep(steps, "owner_aggregation", solana.ownerConcentration ? "partial" : "unavailable",
+        solana.ownerConcentration ? `${solana.ownerConcentration.note} Bitquery unavailable: ${holderResult.reason}` : holderResult.reason);
+      setStep(steps, "holder_distribution_history", "unavailable", holderResult.reason);
+    }
+  }
+  setStep(steps,"trade_patterns",market.tradeAnalysis?(market.tradeAnalysis.sampleCapReached?"partial":"completed"):"unavailable",market.tradeAnalysis?`${market.tradeAnalysis.sampleSize} token-level trades sampled; bounded sample, not exhaustive market coverage.`:"No usable trade sample returned.");
   setStep(steps,"token2022_controls",!solana.mintVerified||solana.tokenProgram==="SPL Token"?"skipped":solana.error?.includes("Token-2022 extension decoding failed")?"unavailable":"completed",solana.tokenProgram==="SPL Token"?"Standard SPL mint; Token-2022 extension analysis not applicable.":`${solana.extensions.length} supported extensions decoded.`);
-  setStep(steps,"authority_history",solana.authorityHistoryCoverage==="sampled"?"completed":"unavailable",`${solana.authorityEvents.length} recent parsed authority events sampled.`);
-  setStep(steps,"owner_aggregation",solana.ownerConcentration?.coverage==="complete_for_returned_accounts"?"completed":solana.ownerConcentration?"unavailable":"unavailable",solana.ownerConcentration?.note??"Owner-level aggregation unavailable.");
-  setStep(steps,"holder_distribution_history","unavailable","Historical holder-count series is not a dated wallet-ownership snapshot; no historical owner-distribution endpoint was confirmed.");
+  setStep(steps,"authority_history",solana.authorityHistoryCoverage==="sampled"?(solana.authorityHistoryNote?"partial":"completed"):"unavailable",
+    `${solana.authorityEvents.length} recent parsed authority events sampled. ${solana.authorityHistoryNote ?? ""}`);
+  if (!process.env.BITQUERY_API_KEY) {
+    setStep(steps,"owner_aggregation",solana.ownerConcentration?.coverage==="complete_for_returned_accounts"?"completed":solana.ownerConcentration?"partial":"unavailable",solana.ownerConcentration?.note??"Owner-level aggregation unavailable.");
+    setStep(steps,"holder_distribution_history","unavailable","No configured historical wallet-owner distribution provider is available.");
+  }
   let holderTrendResult:{ok:true;value:any}|{ok:false;reason:string}|null=null;
-  if(marketResult.ok&&shouldCheckHolderTrend(market)){
+  if (market.holderTrend) {
+    setStep(steps, "holder_trend", "completed", `${market.holderTrend.observations} dated holder-count observations; historical owner distribution is reported separately.`);
+  } else if(marketResult.ok&&shouldCheckHolderTrend(market)){
     toolsInvoked.push("holderTrendResearch");
     holderTrendResult=await optional(()=>researchTools.holderTrendResearch(mint));
     if(holderTrendResult.ok){
-      market.holderTrend=holderTrendResult.value.trend;
+      if (!market.holderTrend) market.holderTrend=holderTrendResult.value.trend;
       if(market.holderTrend)recordEndpointSuccess(market,holderTrendResult.value.endpoint);
-      else recordEndpointFailure(market,holderTrendResult.value.endpoint,"Endpoint responded but no recognised historical holder-count series was returned.");
+      else recordEndpointFailure(market,holderTrendResult.value.endpoint,`Endpoint responded but no recognised historical holder-count series was returned. Response keys: ${holderTrendResult.value.responseShape || "unknown"}.`);
       setStep(steps,"holder_trend",market.holderTrend?"completed":"unavailable",market.holderTrend?`${market.holderTrend.observations} holder-count observations; not historical ownership distribution.`:"No recognised holder-count series returned.");
     }else{
       recordEndpointFailure(market,"/onchain/networks/solana/tokens/{token_address}/holders_chart",holderTrendResult.reason);
@@ -93,6 +193,14 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
     }
   }else setStep(steps,"pool_trade_followup","skipped","No available token trade sample or market trigger required pool-level follow-up.");
   const graphRows=allTrades.length?deduplicateTradeRows(allTrades):[];
+  if (graphRows.length && market.tradeAnalysis) {
+    const senderAddresses = graphRows.map((row: any) => {
+      const a = row?.attributes ?? row;
+      return String(a?.tx_from_address ?? a?.from_address ?? a?.sender ?? "");
+    }).filter((address: string) => address.length > 20);
+    const classifications = await classifySampleSenders(senderAddresses, market.topPools.map((pool) => pool.address).filter((x): x is string => Boolean(x)));
+    market.tradeAnalysis = applySenderClassification(market.tradeAnalysis, graphRows, classifications);
+  }
   const graph=buildMarketIntegrityGraph(
     graphRows,
     new Map(market.topPools.filter(p=>p.address).map(p=>[p.address!,p.name])),
@@ -101,7 +209,7 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
   );
   // Keep the bounded sample's metrics and graph, not every raw trade payload, in browser-local history.
   market.tradeRowsSample = [];
-  setStep(steps,"market_integrity_graph",graphRows.length?"completed":"unavailable",graphRows.length?`${graph.senderAddressCount} sender addresses, ${graph.poolCount} pools, ${graph.repeatedAddressPairs} repeated address pairs from sampled trades.`:"Graph unavailable because no trade sample was returned.");
+  setStep(steps,"market_integrity_graph",graphRows.length?"partial":"unavailable",graphRows.length?`${graph.senderAddressCount} sender addresses, ${graph.poolCount} pools, ${graph.repeatedAddressPairs} repeated address pairs from a bounded sample.`:"Graph unavailable because no trade sample was returned.");
   const categoryTrigger=Boolean(marketResult.ok&&market.coingeckoId&&(Math.abs(market.priceChange24hPct??0)>=15||(summarizeOhlcv(market.ohlcv)?.dailyReturnVolatilityPct??0)>=10));
   if(categoryTrigger&&market.coingeckoId){
     toolsInvoked.push("categoryBenchmarkResearch");

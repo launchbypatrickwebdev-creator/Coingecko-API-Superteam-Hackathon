@@ -5,11 +5,47 @@ export interface EvidenceItem {
   source: string; endpoint?: string; observedAt: string; observedValue?: unknown;
   interpretation?: string; limitations?: string[]; referenceUrl?: string;
 }
-export interface PoolData { name: string; address: string | null; dex?: string | null; reserveUsd: number | null; volume24hUsd: number | null; priceChange24hPct: number | null; }
+export interface PoolData {
+  name: string; address: string | null; dex?: string | null; reserveUsd: number | null;
+  volume24hUsd: number | null; priceChange24hPct: number | null;
+  mintMatch?: "verified" | "mismatch" | "unknown";
+  duplicateAddress?: boolean;
+  reserveValidation?: "positive_provider_value" | "missing" | "invalid";
+  reserveObservedAt?: string | null;
+  reserveTimestampRaw?: string | number | null;
+  reserveFreshness?: "fresh" | "stale" | "unknown";
+  poolId?: string | null;
+  baseTokenAddress?: string | null;
+  quoteTokenAddress?: string | null;
+  rawReserveValue?: string | number | null;
+  reserveSourceField?: string | null;
+  reserveUnit?: "USD" | "unknown";
+}
 export interface OhlcvCandle { timestamp: number; open: number; high: number; low: number; close: number; volume: number; }
 export interface HolderData {
-  count: number | null; topHolderPercentages: number[]; top10Percent: number | null; source: string;
-  providerOwnerAddresses?: string[]; distributionSnapshotStatus?: "available" | "unavailable" | "unsupported";
+  count: number | null;
+  topHolderPercentages: number[];
+  top10Percent: number | null;
+  source: string;
+  providerOwnerAddresses?: string[];
+  providerOwnerCount?: number;
+  providerOwners?: Array<{
+    owner: string;
+    balance: number;
+    percentageOfSupply: number | null;
+    tokenAccountCount: number | null;
+  }>;
+  historicalSnapshot?: {
+    asOf: string;
+    uniqueHolders: number;
+    top10Percent: number | null;
+    top20Percent?: number | null;
+    denominator?: "reconstructed_net_positive_balances";
+  } | null;
+  sampleCapReached?: boolean;
+  limitations?: string[];
+  distributionSnapshotStatus?: "available" | "unavailable" | "unsupported";
+  top10MetricType?: "provider_holder_rows" | "wallet_owner";
 }
 export interface TradeAnalysis {
   sampleSize: number; buyCount: number; sellCount: number; unknownSideCount: number; uniqueSenders: number;
@@ -22,9 +58,25 @@ export interface TradeAnalysis {
   repeatedAddressPairCount?: number; timingClusterCount?: number; timingClusterDefinition?: string; sendersAcrossMultiplePools?: number;
   pagesFetched?: number; sampleCapReached?: boolean; paginationCursorExhausted?: boolean;
   coverageLabel?: string;
+  identifiedWalletTopSharePct?: number | null;
+  infrastructureSenderTopSharePct?: number | null;
+  unknownSenderTopSharePct?: number | null;
+  senderClassification?: {
+    walletCandidates: number; knownPrograms: number; routerAggregators: number;
+    knownPoolVaults: number; unknownAddresses: number; unclassified: number; classifiedSenderCount?: number;
+    totalSenderCount?: number; senderCoveragePct?: number; classifiedUsdVolumeCoveragePct?: number; note: string;
+  };
 }
 export interface HolderTrend { observations: number; firstCount: number | null; latestCount: number | null; changePct: number | null; points: Array<{ timestamp: number; count: number }>; }
-export interface PoolComparison { poolCount: number; largestPoolSharePct: number | null; topThreePoolSharePct: number | null; poolVolumeTotalUsd: number | null; reportedReserveTotalUsd: number | null; }
+export interface PoolComparison {
+  poolCount: number; largestPoolSharePct: number | null; topThreePoolSharePct: number | null;
+  poolVolumeTotalUsd: number | null; reportedReserveTotalUsd: number | null;
+  verifiedPoolCount?: number; identityVerifiedPoolCount?: number; reserveUsablePoolCount?: number; unverifiedPoolCount?: number; identityUnknownPoolCount?: number; mismatchedPoolCount?: number; duplicatePoolCount?: number;
+  stalePoolCount?: number; unknownFreshnessPoolCount?: number;
+  reserveDiscrepancyPct?: number | null;
+  reconciliationStatus?: "reconciled" | "material_discrepancy" | "unverified_pool_identity" | "extreme_reserve_to_market_cap" | "stale_pool_data" | "insufficient_data";
+  limitations?: string[];
+}
 export interface CategoryComparison { category: string; peerCount: number; median24hChangePct: number | null; token24hChangePct: number | null; relative24hPerformancePct: number | null; }
 export interface MarketGraphNode { id: string; type: "address" | "pool" | "trade" | "market_snapshot"; label: string; activityCount: number; volumeUsd: number | null; observedAt?: string | null; priceUsd?: number | null; openUsd?: number | null; highUsd?: number | null; lowUsd?: number | null; liquidityUsd?: number | null; }
 export interface MarketGraphEdge { from: string; to: string; type: "traded_in" | "repeated_address_pair" | "initiated" | "received_by" | "routed_through" | "near_market_observation"; count: number; volumeUsd: number | null; }
@@ -36,6 +88,7 @@ export interface MarketIntegrityGraph {
 export interface MarketData {
   name: string | null; symbol: string | null; coingeckoId: string | null; priceUsd: number | null;
   marketCapUsd: number | null; fdvUsd: number | null; volume24hUsd: number | null; liquidityUsd: number | null;
+  liquidityRawValue?: string | number | null; liquiditySourceField?: string | null;
   priceChange24hPct: number | null; topPools: PoolData[]; poolComparison: PoolComparison | null;
   ohlcv: OhlcvCandle[]; holderData: HolderData | null; holderTrend: HolderTrend | null;
   tradeAnalysis: TradeAnalysis | null; tradeRowsSample?: unknown[];
@@ -53,7 +106,7 @@ export interface HookProgramInspection {
 }
 export interface AuthorityEvent { signature: string; slot: number; blockTime: number | null; instruction: string; authorityType: string | null; currentAuthority: string | null; newAuthority: string | null; }
 export interface LargestAccountData { account: string; amount: string; percentageOfSupply: number | null; owner?: string | null; }
-export interface OwnerConcentrationData { uniqueOwners: number; top10OwnerPercent: number | null; owners: Array<{ owner: string; amount: string; percentageOfSupply: number | null; tokenAccountCount: number }>; coverage: "complete_for_returned_accounts" | "partial" | "unavailable"; note: string; }
+export interface OwnerConcentrationData { uniqueOwners: number; top10OwnerPercent: number | null; top20OwnerPercent?: number | null; source?: string; owners: Array<{ owner: string; amount: string; percentageOfSupply: number | null; tokenAccountCount: number | null }>; coverage: "complete_for_returned_accounts" | "partial" | "unavailable"; note: string; }
 export interface SolanaData {
   validAddress: boolean; exists: boolean | null; mintVerified: boolean; ownerProgram: string | null;
   tokenProgram: "SPL Token" | "Token-2022" | "Unknown" | null; decimals: number | null;
@@ -61,7 +114,12 @@ export interface SolanaData {
   token2022DataLength: number | null; extensions: TokenExtension[]; transferHook: HookProgramInspection | null;
   largestAccounts: LargestAccountData[]; top10AccountConcentrationPct: number | null;
   ownerConcentration: OwnerConcentrationData | null; authorityEvents: AuthorityEvent[];
-  authorityHistoryCoverage: "sampled" | "unavailable" | "not_applicable"; error: string | null;
+  authorityHistoryCoverage: "sampled" | "unavailable" | "not_applicable";
+  authorityHistoryStatus?: "events_found" | "no_events_in_sample" | "history_incomplete" | "unavailable";
+  authoritySignaturesSampled?: number;
+  authorityHistorySource?: "Helius Parsed Events" | "Solana RPC parsed transactions" | null;
+  authorityHistoryIncomplete?: boolean;
+  authorityHistoryNote?: string | null; error: string | null;
 }
 export interface TransactionIntent { direction: "buy" | "sell"; amountUsd: number; poolAddress?: string | null; }
 export interface TransactionQuote {
@@ -90,7 +148,7 @@ export const DEFAULT_POLICY: AssessmentPolicy = {
   maxPriceChange24hPct: 100, requireMintVerified: true, blockPermanentDelegate: false,
   blockTransferHook: false, blockPausable: false,
 };
-export interface ResearchStep { id: string; reason: string; priority: "required" | "conditional"; status: "planned" | "completed" | "skipped" | "unavailable" | "failed"; detail?: string; }
+export interface ResearchStep { id: string; reason: string; priority: "required" | "conditional"; status: "planned" | "completed" | "partial" | "skipped" | "unavailable" | "failed"; detail?: string; }
 export interface Assessment {
   id: string; mintAddress: string; network: "solana"; assessedAt: string; status: "complete" | "partial";
   recommendation: "PROCEED WITH CAUTION" | "REQUEST MORE EVIDENCE" | "HIGH RISK SIGNALS" | "INSUFFICIENT DATA";
@@ -98,7 +156,10 @@ export interface Assessment {
   confidence: "low" | "medium" | "high"; summary: string; limitations: string[]; market: MarketData | null;
   solana: SolanaData; evidence: EvidenceItem[]; policy: AssessmentPolicy; researchPlan: string[];
   agentTrace: ResearchStep[]; policyViolations: string[];
-  dataQuality: { marketEvidenceCount: number; sourcesSucceeded: string[]; sourcesFailed: string[]; coverage: number; };
+  dataQuality: {
+    marketEvidenceCount: number; sourcesSucceeded: string[]; sourcesFailed: string[]; coverage: number;
+    capabilities?: Record<string, { status: "completed" | "partial" | "unavailable" | "skipped" | "not_applicable"; detail: string }>;
+  };
   marketGraph?: MarketIntegrityGraph | null; transactionIntelligence?: TransactionIntelligence | null;
   riskScenarios?: RiskScenario[]; nextEvidenceNeeded?: string[]; passportVersion?: "2.0";
 }

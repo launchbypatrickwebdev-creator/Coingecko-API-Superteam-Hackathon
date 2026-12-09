@@ -6,6 +6,19 @@ The application combines CoinGecko market and on-chain data, Solana RPC verifica
 
 **It does not custody funds, sign or submit blockchain transactions, connect wallets, authorize transfers, execute trades or change Jasnyx deal state. The optional local helper signs a portable agreement-terms message only; it does not sign a transaction.**
 
+## Version 0.7.0 — Solana evidence coverage and provider integrations
+
+- Adds optional Helius Parsed Events transaction decoding for bounded wallet signatures, Scan fallback on RPC signature failure, and mint authority-history evidence.
+- Adds optional Helius DAS metadata and price fallback for Solana holdings, while keeping metadata and price fields independent from CoinGecko.
+- Adds optional Bitquery Solana holder reconstruction using V1 transfer history, owner resolution and a dated historical comparison; the realtime V2 fallback is explicitly limited to its approximately 12-hour window.
+- Expands CoinGecko holder-chart parsing to recognise additional nested/series response shapes and report response-shape diagnostics when parsing yields no observations.
+- Batches CoinGecko wallet token-price enrichment in groups of up to 30 addresses, checking up to 120 distinct token addresses per investigation.
+- Classifies Solana mint and token-account addresses before producing a Wallet Passport, preventing mint-to-self holding graph edges.
+- Treats all-null RPC parsed transaction details as unavailable, separates failed signatures from parsed transaction lookup, and adds Helius-derived transfers/counterparties and cautious swap-side classification when available.
+- Weights critical transaction-history coverage and caps the overall wallet coverage score when no critical parsed-history source is available.
+- Marks Solana mint inspection partial when current mint state is verified but optional largest-account or authority-history checks are missing.
+- Adds provider configuration and evidence limitations to `.env.example` and this README.
+
 ## Version 0.6.2 — primary investigation selector
 
 The dashboard now presents two equally visible primary investigation choices directly beneath the page heading: **Token Intelligence** (token mint input) and **Wallet Intelligence** (public wallet address and network input). Selecting either opens its own existing workspace and controls. The sidebar navigation remains available as a secondary way to switch.
@@ -93,15 +106,16 @@ Capture 2–4 screenshots from the live app and add them under `docs/screenshots
 
 3. Add the CoinGecko key to `COINGECKO_API_KEY`. Keep it server-side; never use a `NEXT_PUBLIC_` variable or commit `.env.local`.
 
-4. Optionally configure a dedicated `SOLANA_RPC_URL`. The public mainnet RPC may throttle heavier transaction-history and account-inspection requests.
-
-5. Start the app:
+4. Configure a dedicated `SOLANA_RPC_URL` for production. Public mainnet RPC endpoints may rate-limit or disable methods such as `getTokenLargestAccounts`.
+5. Optionally add `HELIUS_API_KEY` for Parsed Events wallet history, authority-history parsing and DAS token metadata/price enrichment.
+6. Optionally add `BITQUERY_API_KEY` for Solana holder reconstruction and dated holder snapshots. Historical V1 data and realtime V2 data have different coverage windows; the app reports the selected source and sample limits.
+7. Start the app:
 
    ```bash
    npm run dev
    ```
 
-6. Open `http://localhost:3000`.
+8. Open `http://localhost:3000`.
 
 Production checks:
 
@@ -117,7 +131,9 @@ npm run build
 |---|---|
 | `COINGECKO_API_KEY` | Server-side CoinGecko API key |
 | `COINGECKO_API_BASE_URL` | CoinGecko API base URL |
-| `SOLANA_RPC_URL` | Solana mainnet RPC |
+| `SOLANA_RPC_URL` | Dedicated Solana mainnet RPC (recommended for production) |
+| `HELIUS_API_KEY` | Optional Parsed Events transaction decoding/Scan fallback and DAS metadata/price enrichment |
+| `BITQUERY_API_KEY` | Optional Solana holder and historical transfer-balance analytics |
 | `JUPITER_QUOTE_API_URL` | Optional/replaceable Jupiter quote endpoint |
 | `SOLANA_PROGRAM_SOURCE_API_URL` | Optional verified-source provider adapter; see below |
 | `RESEARCH_RATE_LIMIT` | Per-process request limit |
@@ -125,6 +141,21 @@ npm run build
 | `RESEARCH_CACHE_TTL_MS` | Research response cache lifetime |
 | `JASNYX_INTEGRATION_SECRET` | Enables the read-only Jasnyx attachment endpoint |
 | `NEXT_PUBLIC_APP_NAME` | Optional UI label |
+
+### Solana evidence providers
+
+The Solana investigation uses independent providers for different evidence classes:
+
+- **Solana RPC** remains the source for current account state, native SOL balance, SPL/Token-2022 account balances and current mint fields. Use a dedicated RPC endpoint in production. A public RPC may disable or rate-limit largest-token-account methods.
+- **Helius** is optional and requires an account plan with the relevant APIs enabled. When `HELIUS_API_KEY` is configured, Jasnyx uses Parsed Events transaction decoding for a bounded recent RPC-signature sample, with Scan fallback if RPC signature lookup fails, plus mint-address authority-history sampling. Helius Parsed Events is a paid-plan/open-beta service and availability can change. Helius DAS `getAsset` is used as a metadata and price fallback for holdings not enriched by CoinGecko. Parsed swap labels are provider-decoded; buy/sell classification is only assigned when the wallet-side transfer directions and quote-asset evidence support it. USD notional and PnL remain unavailable without a defensible valuation and cost-basis calculation.
+- **Bitquery** is optional. When `BITQUERY_API_KEY` is configured, Jasnyx attempts the V1 Solana transfer-history reconstruction and resolves a bounded set of returned addresses to on-chain owners before aggregating. The current implementation caps transfer rows at 25,000 per query alias and owner resolution at 2,500 addresses; concentration is suppressed when those limits or unresolved owners make the result incomplete. A V2 realtime fallback covers only approximately the latest 12 hours and is not treated as a complete holder census for established tokens. Historical holder snapshots are reported only when both the provider query and owner-resolution checks support them.
+- **CoinGecko** remains the market-data layer for asset identity, market prices, indexed pools, OHLCV, token-level trades and token-price enrichment. Holder-chart parsing accepts multiple response shapes and reports response-shape diagnostics when no series can be recognised.
+
+Provider keys are server-side only. Missing or failed optional providers do not block the investigation; the corresponding evidence capability is marked unavailable or partial. Token metadata is kept separate from price availability. Token accounts are aggregated by on-chain owner only when that owner can be resolved; no beneficial-owner identity is inferred.
+
+Wallet address classification runs before a Solana Wallet Passport is assembled. A token mint is redirected with an explanatory error toward Token Intelligence, and a token account is identified separately rather than treated as a wallet. Wallet coverage weights critical transaction-history parsing more heavily and cannot be labelled high when that critical capability is unavailable.
+
+Realized/unrealized PnL is intentionally unavailable for Solana until Jasnyx has sufficient transaction history, trade classification, historical pricing and a defensible cost-basis method. Provider-decoded swaps do not, by themselves, supply a reliable USD notional or PnL calculation.
 
 ### Verified source provider adapter
 
