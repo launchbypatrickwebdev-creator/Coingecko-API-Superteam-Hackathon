@@ -6,6 +6,7 @@ import { Activity, ArrowDownToLine, ArrowUpRight, ExternalLink, Fingerprint, Loa
 import { WALLET_NETWORKS } from "@/lib/wallet-networks";
 import type { WalletInvestigation } from "@/types/wallet";
 import type { Assessment } from "@/types";
+import SolanaWalletGraveyard from "./solana-wallet-graveyard";
 
 const HISTORY_KEY = "jasnyx.wallet-investigations.v1";
 function short(value: string) { return value.length > 18 ? `${value.slice(0, 8)}…${value.slice(-7)}` : value; }
@@ -94,6 +95,8 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
         <p>Investigate any public wallet address without connecting a wallet, requesting permission or accessing private keys.</p></div>
       <div className="wallet-readonly"><ShieldAlert size={17}/> READ ONLY</div>
     </div>
+
+    {network === "solana" && <SolanaWalletGraveyard onInvestigateToken={onInvestigateToken} />}
 
     <div className="wallet-search-card">
       <div className="wallet-search-title"><div className="section-icon"><Wallet size={18}/></div><div><h3>Investigate a wallet</h3><p>Choose the chain where you want to inspect this address.</p></div></div>
