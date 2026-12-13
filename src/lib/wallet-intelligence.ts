@@ -10,6 +10,8 @@ import type {
 } from "@/types/wallet";
 
 import { WALLET_NETWORKS } from "./wallet-networks";
+import { inspectEvmAccount } from "./blockchain/adapters/evm";
+import { createBlockchainEvidence } from "./blockchain/evidence";
 
 const PAGE_SIZE = 100;
 const PAGE_CAP = 3;
@@ -167,11 +169,17 @@ function extractCounterparty(a: any, wallet: string): string | null {
   if (to?.toLowerCase() === wallet.toLowerCase()) return from;
   return null;
 }
-function extractPnl(raw: any) {
+function extractPnl(raw: any, responseStatus: "provider_response" | "unavailable" = "provider_response") {
   const root = attrs(raw?.data ?? raw);
-  const realised = asNumber(root?.total_realized_pnl_usd, root?.realized_pnl_usd, root?.realised_pnl_usd);
-  const unrealised = asNumber(root?.total_unrealized_pnl_usd, root?.unrealized_pnl_usd, root?.unrealised_pnl_usd);
-  return { realizedUsd: realised, unrealizedUsd: unrealised, raw: raw?.data ?? raw ?? null };
+  const realizedRaw = root?.total_realized_pnl_usd ?? root?.realized_pnl_usd ?? root?.realised_pnl_usd ?? null;
+  const unrealizedRaw = root?.total_unrealized_pnl_usd ?? root?.unrealized_pnl_usd ?? root?.unrealised_pnl_usd ?? null;
+  const realised = asNumber(realizedRaw);
+  const unrealised = asNumber(unrealizedRaw);
+  return {
+    realizedUsd: realised, unrealizedUsd: unrealised, realizedRaw, unrealizedRaw,
+    source: "CoinGecko wallet PnL" as const, responseStatus,
+    raw: raw?.data ?? raw ?? null,
+  };
 }
 function createActivity(row: any, kind: WalletActivityItem["kind"], wallet: string, fallbackId: string): WalletActivityItem {
   const a = attrs(row);
@@ -354,6 +362,12 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   let failedTransactions: number | null = null;
   let rpcOldest: string | null = null;
   let rpcNewest: string | null = null;
+  let evmRpcEvidence: Awaited<ReturnType<typeof inspectEvmAccount>> | null = null;
+  if (network.family === "evm") {
+    evmRpcEvidence = await inspectEvmAccount(address, network.id);
+    rpcStatus = evmRpcEvidence.rpcStatus === "checked" ? "checked" : "unavailable";
+    exists = evmRpcEvidence.accountStateObserved;
+  }
   if (network.family === "solana") {
     rpcStatus = "checked";
     try {
@@ -443,7 +457,7 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   const largestTransferCounterparty = Math.max(0, ...transferCounterpartyCounts.values());
   const repeatedTransferCounterparties = [...transferCounterpartyCounts.values()].filter(value => value > 1).length;
   const pnlAvailable = pnlResult.status === "fulfilled";
-  const pnl = extractPnl(pnlAvailable ? pnlResult.value : null);
+  const pnl = extractPnl(pnlAvailable ? pnlResult.value : null, pnlAvailable ? "provider_response" : "unavailable");
 
   const uniqueObservedTransactionIds = new Set([...rpcSignatures, ...feed.map(x => x.transactionHash).filter((x): x is string => Boolean(x))]);
   const uniqueObservedTransactions = uniqueObservedTransactionIds.size ? uniqueObservedTransactionIds.size : null;
@@ -470,10 +484,11 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
     "Low reported token reserves are a liquidity-context indicator, not proof that a holding cannot be sold or transferred.",
     "A missing endpoint or unindexed wallet is unknown evidence, not evidence of zero activity or low risk.",
   ];
-  if (network.family === "evm") limitations.push("For EVM networks this release uses CoinGecko's indexed wallet endpoints; direct EVM RPC account-existence and failed-transaction verification are not configured.");
+  if (network.family === "evm") limitations.push(evmRpcEvidence?.rpcStatus === "checked" ? "EVM native account state was independently queried through the configured chain RPC. CoinGecko remains the source for indexed holdings/trades/transfers/PnL; address-wide history, token balances and approval monitoring still require dedicated indexers." : `Direct EVM RPC verification is ${evmRpcEvidence?.rpcStatus ?? "unavailable"}; ${evmRpcEvidence?.reason ?? "configure the network RPC URL to enable direct account-state checks."} CoinGecko indexed evidence remains separate.`);
   if (network.family === "solana" && rpcStatus === "unavailable") limitations.push("Solana RPC account and signature-history verification failed; provider wallet data may still be available.");
   if (!balanceAvailable) limitations.push("Portfolio value and concentration could not be calculated because the CoinGecko balances endpoint was unavailable.");
   if (!pnlAvailable) limitations.push("Realized and unrealized PnL are unavailable for this wallet/network/key combination.");
+  else if (pnl.realizedUsd === null && pnl.unrealizedUsd === null) limitations.push("The PnL endpoint responded, but it did not return usable realized or unrealized USD values; these are displayed as unavailable, not zero.");
   if (!tradesAvailable) limitations.push("Trade behaviour cannot be fully assessed because the wallet trades endpoint was unavailable.");
   if (!transfersAvailable) limitations.push("Transfer relationships cannot be fully assessed because the wallet transfers endpoint was unavailable.");
   if (tradeSample.sampleCapReached || transferSample.sampleCapReached || Boolean(balancePayload?.sampleCapReached)) limitations.push("At least one wallet endpoint reached its three-page cap; the returned holdings/activity sample is not exhaustive.");
@@ -486,6 +501,29 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
     anomalousTradeCount, repeatedTradeCounterparties,
     transferCap: transferSample.sampleCapReached, tradeCap: tradeSample.sampleCapReached,
   });
+  for (const approval of evmRpcEvidence?.authorizations.filter(item => item.unlimited && item.currentState === "active") ?? []) {
+    riskIndicators.push({
+      id: `unlimited-allowance-${approval.tokenContract}-${approval.spender}`, level: "moderate",
+      title: "Observed active unlimited token allowance",
+      finding: `An active maximum uint256 allowance is currently reported by ${approval.tokenContract} for spender ${approval.spender}. This is an authorization exposure indicator, not proof of malicious activity.`,
+      evidence: [`Approval event ${approval.transactionHash} at block ${approval.blockNumber}; current allowance queried with eth_call at the pinned investigation block.`],
+    });
+  }
+  const blockchainCapabilities = network.family === "evm"
+    ? (evmRpcEvidence?.capabilities ?? [])
+    : [
+      { id: "account_state", label: "Account state", status: rpcStatus === "checked" ? "completed" as const : "unavailable" as const, source: "Solana RPC", detail: rpcStatus === "checked" ? "Account state queried directly from Solana RPC." : "Solana RPC account query unavailable." },
+      { id: "signature_history", label: "Signature history", status: rpcStatus === "checked" ? "partial" as const : "unavailable" as const, source: "Solana RPC", detail: `${sampledTransactions} recent signatures sampled; RPC pagination is bounded and not a complete historical index.` },
+      { id: "parsed_transactions", label: "Parsed transactions", status: heliusConfigured() ? "partial" as const : "unavailable" as const, source: heliusConfigured() ? "Helius" : null, detail: heliusConfigured() ? "Helius parsed transaction enrichment is configured; returned coverage remains sample-bounded." : "Helius API key is not configured." },
+      { id: "token_balances", label: "SPL and Token-2022 balances", status: rpcStatus === "checked" ? "partial" as const : "unavailable" as const, source: "Solana RPC", detail: "Token-account enumeration is bounded by the existing wallet investigation implementation." },
+      { id: "authorization_monitoring", label: "Wallet authorization monitoring", status: "unavailable" as const, source: null, detail: "Program/delegate permission changes are not yet reconstructed as a complete wallet authorization timeline." },
+    ];
+  const blockchainEvidence = network.family === "evm"
+    ? (evmRpcEvidence?.rpcStatus === "checked" ? [
+      createBlockchainEvidence({ id: `${network.id}:${address}:account-state`, network: network.id, family: "evm", subject: address, subjectType: "wallet", evidenceType: "account_state", source: evmRpcEvidence.source, sourceKind: "rpc", nativeReference: { blockNumber: evmRpcEvidence.blockNumber ?? undefined }, verification: "rpc_observed", status: "completed", raw: evmRpcEvidence.raw, limitations: ["This record verifies account state at one pinned block only; it does not provide address-wide transaction history or token balances."] }),
+      ...evmRpcEvidence.authorizations.map(approval => createBlockchainEvidence({ id: `${network.id}:${approval.transactionHash}:${approval.tokenContract}:${approval.spender}`, network: network.id, family: "evm", subject: address, subjectType: "wallet", evidenceType: approval.kind, source: "EVM JSON-RPC eth_getLogs + eth_call", sourceKind: "rpc", nativeReference: { transactionHash: approval.transactionHash, blockNumber: approval.blockNumber }, verification: "rpc_observed", status: "partial", raw: approval, limitations: ["Approval evidence is limited to the configured recent block window and bounded returned log sample.", "An observed approval or unlimited allowance is not proof that the spender is malicious.", "Jasnyx does not revoke approvals or prevent transactions."] })),
+    ] : [])
+    : (rpcStatus === "checked" ? [createBlockchainEvidence({ id: `solana:${address}:account-state`, network: "solana", family: "solana", subject: address, subjectType: "wallet", evidenceType: "account_state_and_recent_signatures", source: "Solana RPC", sourceKind: "rpc", nativeReference: {}, verification: "rpc_observed", status: "partial", raw: { accountExists: exists, sampledSignatures: rpcSignatures, failedTransactions, oldestObservedAt: rpcOldest, newestObservedAt: rpcNewest }, limitations: ["Recent signatures are sample-bounded; this is not a complete chain scan or historical index."] })] : []);
 
   return {
     schemaVersion: "1.0", address, network, observedAt: new Date().toISOString(),
@@ -493,10 +531,13 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
       exists, rpcStatus, sampledTransactions, uniqueObservedTransactions, failedTransactions,
       successRatePct: failedTransactions === null || !sampledTransactions ? null : (sampledTransactions - failedTransactions) / sampledTransactions * 100,
       oldestObservedActivityAt, newestObservedActivityAt, transactionSampleCap: TX_SAMPLE,
+      ...(evmRpcEvidence ? { evmRpc: { status: evmRpcEvidence.rpcStatus, chainId: evmRpcEvidence.chainId, blockNumber: evmRpcEvidence.blockNumber, nativeBalanceWei: evmRpcEvidence.nativeBalanceWei, transactionCount: evmRpcEvidence.transactionCount, contractCodePresent: evmRpcEvidence.contractCodePresent, accountStateObserved: evmRpcEvidence.accountStateObserved, source: evmRpcEvidence.source, observedAt: evmRpcEvidence.observedAt, authorizations: evmRpcEvidence.authorizations, authorizationScan: evmRpcEvidence.authorizationScan, ...(evmRpcEvidence.reason ? { reason: evmRpcEvidence.reason } : {}) } } : {}),
     },
     portfolio: {
       status: balanceAvailable ? "available" : "unavailable",
       holdingsCount: balanceAvailable ? holdingsCount : null,
+      pricedHoldingsCount: priced.length,
+      sampleCapReached: Boolean(balancePayload?.sampleCapReached),
       totalValueUsd, topHoldingSharePct, topFiveSharePct,
       lowReserveHoldingsCount: holdings.filter(x => x.reserveUsd !== null && x.reserveUsd < 50_000).length,
       holdings: rankedHoldings,
@@ -526,6 +567,12 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
       notes: endpointChecks.filter(x => x.status === "unavailable").map(x => `${x.endpoint}: ${x.reason ?? "Unavailable"}`),
     },
     limitations,
+    blockchainIntelligence: {
+      family: network.family === "evm" ? "evm" : "solana",
+      nativeReferenceModel: network.family === "evm" ? "transaction hash + block number" : "signature + slot",
+      capabilities: blockchainCapabilities,
+      evidence: blockchainEvidence,
+    },
   };
 }
 
@@ -1021,6 +1068,25 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
   const weightedScore = weightedTotal ? Math.round(weightedSuccess / weightedTotal * 100) : 0;
   const coverageScore = !criticalHistoryAvailable ? Math.min(65, weightedScore)
     : criticalHistoryPartial ? Math.min(75, weightedScore) : weightedScore;
+  const delegatedAuthorizationEvidence = tokenAccounts.flatMap((entry: any) => {
+    const info = entry?.account?.data?.parsed?.info;
+    if (!info?.delegate) return [];
+    const tokenAccount = entry?.pubkey?.toBase58?.() ?? null;
+    return [createBlockchainEvidence({
+      id: `solana:${tokenAccount ?? info.mint}:delegate`, network: "solana", family: "solana",
+      subject: address, subjectType: "wallet", evidenceType: "token_account_delegate",
+      source: "Solana RPC parsed token-account state", sourceKind: "rpc",
+      nativeReference: {}, verification: "rpc_observed", status: "completed",
+      raw: { tokenAccount, mint: info.mint ?? null, delegate: info.delegate, delegatedAmount: info.delegatedAmount?.amount ?? null, delegatedDecimals: info.delegatedAmount?.decimals ?? null },
+      limitations: ["An observed delegate is an authorization fact, not proof of malicious activity.", "This is current token-account state, not a complete historical authorization-change timeline.", "Jasnyx does not revoke the delegate or prevent the delegate from moving funds."],
+    })];
+  });
+  if (delegatedAuthorizationEvidence.length) riskIndicators.push({
+    id: "delegated-token-account-permissions", level: "info",
+    title: "Delegated token-account permission observed",
+    finding: `${delegatedAuthorizationEvidence.length} current token-account delegate permission(s) were returned by Solana RPC. This is an authorization observation, not a maliciousness verdict.`,
+    evidence: delegatedAuthorizationEvidence.slice(0, 10).map(item => JSON.stringify(item.raw)),
+  });
   return {
     schemaVersion: "1.0", address, network, observedAt: new Date().toISOString(),
     account: {
@@ -1035,6 +1101,8 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
     portfolio: {
       status: nativeBalanceResult.status === "fulfilled" || legacyResult.status === "fulfilled" || token2022Result.status === "fulfilled" ? "available" : "unavailable",
       holdingsCount: nativeBalanceResult.status === "fulfilled" || legacyResult.status === "fulfilled" || token2022Result.status === "fulfilled" ? holdings.length : null,
+      pricedHoldingsCount: holdings.filter((holding) => holding.valueUsd !== null).length,
+      sampleCapReached: false,
       totalValueUsd: portfolioValueUsd,
       topHoldingSharePct, topFiveSharePct,
       lowReserveHoldingsCount: holdings.filter(x => x.reserveUsd !== null && x.reserveUsd < 50_000).length,
@@ -1065,10 +1133,26 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
       repeatedTradeTokens: 0, topTradedTokens: [],
       tradeNotionalMedianUsd: null, largestTradeUsd: null, tradesPerObservedDay: null,
       anomalousTradeCount: 0, oldestObservedActivityAt: rpcOldest, newestObservedActivityAt: rpcNewest,
-      pnl: { realizedUsd: null, unrealizedUsd: null, raw: null }, feed,
+      pnl: { realizedUsd: null, unrealizedUsd: null, realizedRaw: null, unrealizedRaw: null, source: "CoinGecko wallet PnL", responseStatus: "unavailable", raw: null }, feed,
     },
     counterparties, relationshipGraph: { nodes, edges: edges.slice(0,200), sampleOnly: true },
     riskIndicators, endpointChecks,
+    blockchainIntelligence: {
+      family: "solana",
+      nativeReferenceModel: "signature + slot",
+      capabilities: [
+        { id: "account_state", label: "Account state", status: accountResult.status === "fulfilled" ? "completed" : "unavailable", source: "Solana RPC", detail: accountResult.status === "fulfilled" ? "Account state queried directly." : "Account lookup failed." },
+        { id: "signature_history", label: "Signature history", status: signaturesResult.status === "fulfilled" ? "partial" : "unavailable", source: "Solana RPC", detail: `${signatures.length} recent signatures returned; sample bounded to ${TX_SAMPLE}.` },
+        { id: "parsed_transactions", label: "Parsed transactions", status: parsedCount > 0 || heliusParsedRows?.length || heliusScanPage ? "partial" : "unavailable", source: heliusConfigured() ? "Solana RPC / Helius" : "Solana RPC", detail: `${parsedCount} RPC parsed transactions; ${heliusParsedCount} Helius parsed rows.` },
+        { id: "token_balances", label: "SPL and Token-2022 balances", status: legacyResult.status === "fulfilled" || token2022Result.status === "fulfilled" ? "partial" : "unavailable", source: "Solana RPC", detail: "Wallet token-account balances are sampled from the two Solana token programs." },
+        { id: "authorization_monitoring", label: "Wallet authorization monitoring", status: "partial", source: "Solana RPC parsed token-account state", detail: `${delegatedAuthorizationEvidence.length} current delegated token-account permission(s) observed; historical changes and program-level permissions are not reconstructed.` },
+      ],
+      evidence: [
+        createBlockchainEvidence({ id: `solana:${address}:account-state`, network: "solana", family: "solana", subject: address, subjectType: "wallet", evidenceType: "account_state", source: "Solana RPC", sourceKind: "rpc", nativeReference: {}, verification: "rpc_observed", status: accountResult.status === "fulfilled" ? "completed" : "unavailable", raw: { accountExists, nativeLamports: nativeLamports.toString() }, limitations: ["Account existence is an observation at the time of the RPC query."] }),
+        ...signatures.slice(0, TX_SAMPLE).map(signature => createBlockchainEvidence({ id: `solana:${signature.signature}`, network: "solana", family: "solana", subject: address, subjectType: "wallet", evidenceType: "transaction_signature", source: "Solana RPC getSignaturesForAddress", sourceKind: "rpc", nativeReference: { signature: signature.signature, slot: signature.slot }, verification: "rpc_observed", status: "completed", raw: { err: signature.err, blockTime: signature.blockTime, confirmationStatus: signature.confirmationStatus }, limitations: ["Signature is an address-associated observation; complete transaction interpretation requires transaction parsing."] })),
+        ...delegatedAuthorizationEvidence,
+      ],
+    },
     coverage: {
       score: coverageScore,
       label: coverageScore >= 80 && criticalHistoryAvailable ? "high" : coverageScore >= 50 ? "moderate" : "low",

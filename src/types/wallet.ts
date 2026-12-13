@@ -1,3 +1,4 @@
+import type { BlockchainCapability, BlockchainEvidenceRecord, BlockchainNetworkFamily } from "@/lib/blockchain/types";
 
 export type WalletNetworkFamily = "solana" | "evm";
 export interface WalletNetwork {
@@ -76,10 +77,13 @@ export interface WalletInvestigation {
     oldestObservedActivityAt: string | null;
     newestObservedActivityAt: string | null;
     transactionSampleCap: number;
+    evmRpc?: { status: "checked" | "unavailable" | "not_configured"; chainId: string | null; blockNumber: string | null; nativeBalanceWei: string | null; transactionCount: number | null; contractCodePresent: boolean | null; accountStateObserved: boolean | null; source: string; observedAt: string; reason?: string; authorizations: Array<{ kind: "erc20_allowance" | "erc721_token_approval" | "erc721_operator_approval"; tokenContract: string; spender: string; eventValueRaw: string | null; currentValueRaw: string | null; currentState: "active" | "revoked_or_zero" | "unknown"; unlimited: boolean; transactionHash: string; blockNumber: string; logIndex: string | null; observedAt: string }>; authorizationScan: { status: "partial" | "unavailable"; fromBlock: string | null; toBlock: string | null; returnedLogs: number; sampleCapReached: boolean; currentStateSampleCapReached: boolean; reason: string | null } };
   };
   portfolio: {
     status: "available" | "unavailable";
     holdingsCount: number | null;
+    pricedHoldingsCount: number;
+    sampleCapReached: boolean;
     totalValueUsd: number | null;
     topHoldingSharePct: number | null;
     topFiveSharePct: number | null;
@@ -115,7 +119,7 @@ export interface WalletInvestigation {
     anomalousTradeCount: number;
     oldestObservedActivityAt: string | null;
     newestObservedActivityAt: string | null;
-    pnl: { realizedUsd: number | null; unrealizedUsd: number | null; raw: unknown | null };
+    pnl: { realizedUsd: number | null; unrealizedUsd: number | null; realizedRaw: unknown; unrealizedRaw: unknown; source: "CoinGecko wallet PnL"; responseStatus: "provider_response" | "unavailable"; raw: unknown | null };
     feed: WalletActivityItem[];
   };
   counterparties: WalletCounterparty[];
@@ -124,4 +128,5 @@ export interface WalletInvestigation {
   endpointChecks: WalletEndpointCheck[];
   coverage: { score: number; label: "high" | "moderate" | "low"; successfulEndpoints: number; totalEndpoints: number; notes: string[] };
   limitations: string[];
+  blockchainIntelligence: { family: BlockchainNetworkFamily; nativeReferenceModel: string; capabilities: BlockchainCapability[]; evidence: BlockchainEvidenceRecord[] };
 }

@@ -1,3 +1,4 @@
+import type { BlockchainCapability, BlockchainEvidenceRecord, BlockchainNetworkFamily } from "@/lib/blockchain/types";
 export type Severity = "low" | "medium" | "high" | "critical" | "info";
 export type EvidenceCategory = "market" | "liquidity" | "solana" | "holders" | "history" | "data" | "trades" | "transaction" | "counterparty" | "authorization";
 export interface EvidenceItem {
@@ -7,6 +8,7 @@ export interface EvidenceItem {
 }
 export interface PoolData {
   name: string; address: string | null; dex?: string | null; reserveUsd: number | null;
+  baseTokenName?: string | null; baseTokenSymbol?: string | null; quoteTokenName?: string | null; quoteTokenSymbol?: string | null;
   volume24hUsd: number | null; priceChange24hPct: number | null;
   mintMatch?: "verified" | "mismatch" | "unknown";
   duplicateAddress?: boolean;
@@ -17,6 +19,8 @@ export interface PoolData {
   poolId?: string | null;
   baseTokenAddress?: string | null;
   quoteTokenAddress?: string | null;
+  baseTokenMetadataSource?: string | null;
+  quoteTokenMetadataSource?: string | null;
   rawReserveValue?: string | number | null;
   reserveSourceField?: string | null;
   reserveUnit?: "USD" | "unknown";
@@ -71,6 +75,10 @@ export interface HolderTrend { observations: number; firstCount: number | null; 
 export interface PoolComparison {
   poolCount: number; largestPoolSharePct: number | null; topThreePoolSharePct: number | null;
   poolVolumeTotalUsd: number | null; reportedReserveTotalUsd: number | null;
+  rawPositiveReserveTotalUsd?: number | null; freshnessVerifiedReserveTotalUsd?: number | null;
+  independentlyValidatedReserveTotalUsd?: number | null; rawPositiveReservePoolCount?: number;
+  freshnessVerifiedPoolCount?: number; independentlyValidatedPoolCount?: number; rawReserveDiscrepancyPct?: number | null;
+  freshnessVerifiedLargestPoolSharePct?: number | null; freshnessVerifiedTopThreePoolSharePct?: number | null;
   verifiedPoolCount?: number; identityVerifiedPoolCount?: number; reserveUsablePoolCount?: number; unverifiedPoolCount?: number; identityUnknownPoolCount?: number; mismatchedPoolCount?: number; duplicatePoolCount?: number;
   stalePoolCount?: number; unknownFreshnessPoolCount?: number;
   reserveDiscrepancyPct?: number | null;
@@ -82,6 +90,7 @@ export interface MarketGraphNode { id: string; type: "address" | "pool" | "trade
 export interface MarketGraphEdge { from: string; to: string; type: "traded_in" | "repeated_address_pair" | "initiated" | "received_by" | "routed_through" | "near_market_observation"; count: number; volumeUsd: number | null; }
 export interface MarketIntegrityGraph {
   senderAddressCount: number; poolCount: number; repeatedAddressPairs: number; sendersAcrossMultiplePools: number;
+  timingClusterTotal: number; timingClusterDisplayCap: number;
   timingClusters: Array<{ bucket: string; tradeCount: number; senderAddressCount: number }>;
   nodes: MarketGraphNode[]; edges: MarketGraphEdge[]; signals: string[]; sampleOnly: true;
 }
@@ -158,9 +167,10 @@ export interface Assessment {
   agentTrace: ResearchStep[]; policyViolations: string[];
   dataQuality: {
     marketEvidenceCount: number; sourcesSucceeded: string[]; sourcesFailed: string[]; coverage: number;
-    capabilities?: Record<string, { status: "completed" | "partial" | "unavailable" | "skipped" | "not_applicable"; detail: string }>;
+    capabilities?: Record<string, { status: "completed" | "partial" | "unavailable" | "not_applicable"; detail: string }>;
   };
   marketGraph?: MarketIntegrityGraph | null; transactionIntelligence?: TransactionIntelligence | null;
+  blockchainIntelligence?: { family: BlockchainNetworkFamily; nativeReferenceModel: string; capabilities: BlockchainCapability[]; evidence: BlockchainEvidenceRecord[] };
   riskScenarios?: RiskScenario[]; nextEvidenceNeeded?: string[]; passportVersion?: "2.0";
 }
 export interface AgentMandate {
@@ -207,5 +217,5 @@ export interface TransactionTruthRecord {
   mintMatched: boolean | null; amountMatched: boolean | null; transactionSucceeded: boolean;
   confirmationStatus: string | null; outcome: "matched" | "deviation" | "failed" | "incomplete";
   agreementVerification?: { status: "not_provided" | "verified" | "invalid"; dealId: string | null; signer: string | null; signerObserved?: boolean | null; signatureBase58?: string | null; termsHash?: string | null; termsMatched: boolean; reason: string };
-  failureCategory: string | null; evidence: Record<string, unknown>; note: string;
+  failureCategory: string | null; evidence: Record<string, unknown>; blockchainEvidence?: BlockchainEvidenceRecord; note: string;
 }

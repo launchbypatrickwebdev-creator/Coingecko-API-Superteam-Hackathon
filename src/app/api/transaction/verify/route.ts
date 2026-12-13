@@ -3,6 +3,7 @@ import { createHash, createPublicKey, verify as verifySignature } from "node:cry
 import {allowApiRequest} from "@/lib/request-guard";
 import { PublicKey } from "@solana/web3.js";
 import { getSolanaConnection } from "@/lib/solana/connection";
+import { createBlockchainEvidence } from "@/lib/blockchain/evidence";
 import type { TransactionTruthRecord } from "@/types";
 export const runtime="nodejs";
 function decodeBase58(value:string):Buffer{
@@ -117,6 +118,14 @@ export async function POST(request:NextRequest){
         metaError:tx.meta?.err??null,preTokenBalanceRows:matchingPre.length,postTokenBalanceRows:matchingPost.length,
         sourcePreTokenBalanceRows:sourcePre.length,sourcePostTokenBalanceRows:sourcePost.length,
         tokenDecimals:decimals,recipientDeltaRaw:deltaRaw.toString(),sourceDeltaRaw:expectedSource?sourceDeltaRaw.toString():null,feeLamports:tx.meta?.fee??null,logMessages:(tx.meta?.logMessages??[]).slice(-20)},
+      blockchainEvidence: createBlockchainEvidence({
+        id: `solana:${signature}:transaction-verification`, network: "solana", family: "solana",
+        subject: signature, subjectType: "transaction", evidenceType: "transaction_execution_and_balance_deltas",
+        source: "Configured Solana RPC getParsedTransaction + getSignatureStatuses", sourceKind: "rpc",
+        nativeReference: { signature, slot: tx.slot }, verification: "rpc_observed", status: "completed",
+        raw: { succeeded, outcome, failureCategory, blockTime: tx.blockTime, confirmationStatus: slotStatus, mint, recipient, source: expectedSource || null, recipientDeltaRaw: deltaRaw.toString(), sourceDeltaRaw: expectedSource ? sourceDeltaRaw.toString() : null, tokenDecimals: decimals, feeLamports: tx.meta?.fee ?? null, metaError: tx.meta?.err ?? null, signers, agreementFullyVerified },
+        limitations: ["This record verifies the transaction observed by the configured Solana RPC; it does not prove real-world identity or legal authority.", "Observed token balance changes do not establish exchange credit, fiat redemption or off-chain performance."],
+      }),
       note:"Recipient and optional source token-balance changes are summed using raw integer token amounts to avoid floating-point precision loss. If a signed agreement is supplied, its Ed25519 signature and terms are verified, and its signer is checked against observed transaction signers. This still does not prove a real-world identity, legal authority, complete deal performance, exchange credit, fiat redemption or usability beyond the observed on-chain state.",
     };
     return NextResponse.json({record});

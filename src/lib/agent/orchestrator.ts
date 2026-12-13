@@ -8,6 +8,8 @@ import { assessTransactionIntent, buildRiskScenarios } from "../intelligence/tra
 import { createResearchPlan, setStep } from "./research-planner";
 import { researchTools } from "./tool-registry";
 import { getBitquerySolanaHolders } from "../providers/bitquery";
+import { createBlockchainEvidence } from "../blockchain/evidence";
+import { getHeliusAssetMetadata, heliusConfigured } from "../providers/helius";
 
 async function optional<T>(work:()=>Promise<T>):Promise<{ok:true;value:T}|{ok:false;reason:string}>{
   try{return {ok:true,value:await work()};}catch(error){return {ok:false,reason:error instanceof Error?error.message:"Follow-up research failed."};}
@@ -32,6 +34,38 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
   ]);
   const market=marketResult.ok?marketResult.value:emptyMarket(marketResult.reason);
   const steps=createResearchPlan(market),toolsInvoked=["coingeckoCoreResearch","solanaMintInspection"];
+  if (heliusConfigured()) {
+    const metadataMints = [...new Set([mint, ...market.topPools.flatMap(pool => [pool.baseTokenAddress, pool.quoteTokenAddress]).filter((value): value is string => Boolean(value))])];
+    if (metadataMints.length) {
+      toolsInvoked.push("heliusDasTokenMetadataEnrichment");
+      const metadataResult = await optional(() => getHeliusAssetMetadata(metadataMints));
+      if (metadataResult.ok) {
+        const tokenMetadata = metadataResult.value;
+        if (tokenMetadata.size) recordEndpointSuccess(market, "Helius DAS getAsset metadata");
+        else recordEndpointFailure(market, "Helius DAS getAsset metadata", "No token metadata fields were returned for the investigated mint or sampled pool-side mints.");
+        const investigatedTokenMetadata = tokenMetadata.get(mint);
+        if (investigatedTokenMetadata) {
+          if (!market.name && investigatedTokenMetadata.name) market.name = investigatedTokenMetadata.name;
+          if (!market.symbol && investigatedTokenMetadata.symbol) market.symbol = investigatedTokenMetadata.symbol.toUpperCase();
+          if (market.priceUsd === null && investigatedTokenMetadata.priceUsd !== null) market.priceUsd = investigatedTokenMetadata.priceUsd;
+        }
+        for (const pool of market.topPools) {
+          const base = pool.baseTokenAddress ? tokenMetadata.get(pool.baseTokenAddress) : undefined;
+          const quote = pool.quoteTokenAddress ? tokenMetadata.get(pool.quoteTokenAddress) : undefined;
+          if (base) {
+            if (!pool.baseTokenName && base.name) pool.baseTokenName = base.name;
+            if (!pool.baseTokenSymbol && base.symbol) pool.baseTokenSymbol = base.symbol.toUpperCase();
+            if (base.name || base.symbol) pool.baseTokenMetadataSource = "Helius DAS getAsset";
+          }
+          if (quote) {
+            if (!pool.quoteTokenName && quote.name) pool.quoteTokenName = quote.name;
+            if (!pool.quoteTokenSymbol && quote.symbol) pool.quoteTokenSymbol = quote.symbol.toUpperCase();
+            if (quote.name || quote.symbol) pool.quoteTokenMetadataSource = "Helius DAS getAsset";
+          }
+        }
+      }
+    }
+  }
   const identityEndpoint=`/onchain/networks/solana/tokens/${encodeURIComponent(mint)}`;
   const identitySucceeded=market.successfulEndpoints.includes(identityEndpoint) && Boolean(market.name || market.symbol || market.priceUsd !== null);
   setStep(steps,"asset_identity",identitySucceeded?"completed":"failed",identitySucceeded?"Token identity resolved through CoinGecko.":market.unavailableEndpoints.find(x=>x.endpoint===identityEndpoint)?.reason??"Token identity was not returned.");
@@ -45,9 +79,10 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
       : "Mint decoded and current state verified.");
   setStep(steps,"pool_comparison",market.poolComparison?.reconciliationStatus==="unverified_pool_identity"?"unavailable"
     : market.poolComparison?.reconciliationStatus==="reconciled"?"completed":"partial",`${market.topPools.length} pool records returned; ${market.poolComparison?.verifiedPoolCount??0} identity-verified. Reconciliation: ${market.poolComparison?.reconciliationStatus??"unavailable"}.`);
-  setStep(steps,"historical_ohlcv",market.ohlcv.length>=2?"completed":"unavailable",`${market.ohlcv.length} daily candles returned.`);
+  const historySummary=summarizeOhlcv(market.ohlcv);
+  setStep(steps,"historical_ohlcv",historySummary?.volatilityStatus==="available"?"completed":market.ohlcv.length>=2?"partial":"unavailable",`${market.ohlcv.length} daily candles returned; ${historySummary?.returnObservations??0} daily returns. ${historySummary?.volatilityStatus==="available"?"Volatility estimate available.":"Period movement may be shown, but volatility is withheld until at least 3 returns are available."}`);
   setStep(steps,"holder_distribution",market.holderData?.top10Percent!==null&&market.holderData?.top10Percent!==undefined?"completed":market.holderData?"partial":"unavailable",market.holderData?`${market.holderData.count??market.holderData.topHolderPercentages.length} provider holder rows returned; top-10 share ${market.holderData.top10Percent===null?"not established":"available"}.`:"Holder endpoint unavailable.");
-  if (process.env.BITQUERY_API_KEY && solana.mintVerified && solana.decimals !== null) {
+  if (process.env.BITQUERY_HOLDER_RESEARCH_ENABLED?.trim().toLowerCase() === "true" && process.env.BITQUERY_API_KEY && solana.mintVerified && solana.decimals !== null) {
     toolsInvoked.push("bitquerySolanaHolderResearch");
     const holderResult = await optional(() => getBitquerySolanaHolders(
       mint, solana.decimals!, solana.supplyUi === null ? null : Number(solana.supplyUi),
@@ -131,6 +166,10 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
         solana.ownerConcentration ? `${solana.ownerConcentration.note} Bitquery unavailable: ${holderResult.reason}` : holderResult.reason);
       setStep(steps, "holder_distribution_history", "unavailable", holderResult.reason);
     }
+  }
+  if (process.env.BITQUERY_API_KEY && process.env.BITQUERY_HOLDER_RESEARCH_ENABLED?.trim().toLowerCase() !== "true") {
+    setStep(steps, "owner_aggregation", "unavailable", "Bitquery holder reconstruction is disabled by default to protect API credits. Set BITQUERY_HOLDER_RESEARCH_ENABLED=true to opt in.");
+    setStep(steps, "holder_distribution_history", "unavailable", "Bitquery historical holder reconstruction is disabled by default to protect API credits.");
   }
   setStep(steps,"trade_patterns",market.tradeAnalysis?(market.tradeAnalysis.sampleCapReached?"partial":"completed"):"unavailable",market.tradeAnalysis?`${market.tradeAnalysis.sampleSize} token-level trades sampled; bounded sample, not exhaustive market coverage.`:"No usable trade sample returned.");
   setStep(steps,"token2022_controls",!solana.mintVerified||solana.tokenProgram==="SPL Token"?"skipped":solana.error?.includes("Token-2022 extension decoding failed")?"unavailable":"completed",solana.tokenProgram==="SPL Token"?"Standard SPL mint; Token-2022 extension analysis not applicable.":`${solana.extensions.length} supported extensions decoded.`);
@@ -228,6 +267,50 @@ export async function runResearchAgent(mint:string,policy:AssessmentPolicy,inten
   assessment.marketGraph=graphRows.length?graph:null;
   assessment.riskScenarios=buildRiskScenarios(market,solana);
   assessment.transactionIntelligence=transactionIntelligence??undefined;
+  const tokenIdentityStatus = market.name || market.symbol ? "completed" as const : "partial" as const;
+  const poolEvidenceRecords = market.topPools.map((pool, index) => createBlockchainEvidence({
+    id: `solana:${mint}:pool:${pool.address ?? pool.poolId ?? index}`,
+    network: "solana", family: "solana", subject: pool.address ?? pool.poolId ?? mint,
+    subjectType: "pool", evidenceType: "indexed_pool_observation",
+    source: "CoinGecko Onchain pool index", sourceKind: "indexer",
+    nativeReference: {}, verification: "provider_reported",
+    status: pool.mintMatch === "verified" ? "partial" : "unavailable",
+    raw: { poolId: pool.poolId ?? null, poolAddress: pool.address ?? null, baseTokenAddress: pool.baseTokenAddress ?? null, quoteTokenAddress: pool.quoteTokenAddress ?? null, baseTokenName: pool.baseTokenName ?? null, baseTokenSymbol: pool.baseTokenSymbol ?? null, baseTokenMetadataSource: pool.baseTokenMetadataSource ?? null, quoteTokenName: pool.quoteTokenName ?? null, quoteTokenSymbol: pool.quoteTokenSymbol ?? null, quoteTokenMetadataSource: pool.quoteTokenMetadataSource ?? null, rawReserveValue: pool.rawReserveValue ?? null, reserveSourceField: pool.reserveSourceField ?? null, reserveObservedAt: pool.reserveObservedAt ?? null, reserveFreshness: pool.reserveFreshness ?? "unknown", mintMatch: pool.mintMatch ?? "unknown" },
+    limitations: ["Pool identity matching is separate from reserve validation.", "Provider-reported reserves are not independently validated against on-chain pool token-account balances.", "Missing reserve timestamps are unknown freshness, not proof of freshness."],
+  }));
+  const tokenEvidence = [createBlockchainEvidence({
+    id: `solana:${mint}:mint-state`, network: "solana", family: "solana", subject: mint,
+    subjectType: "token", evidenceType: "mint_state", source: "Solana RPC mint inspection", sourceKind: "rpc",
+    verification: solana.mintVerified ? "rpc_observed" : "unverified", status: solana.mintVerified ? "completed" : "unavailable",
+    nativeReference: {}, raw: { exists: solana.exists, mintVerified: solana.mintVerified, ownerProgram: solana.ownerProgram, tokenProgram: solana.tokenProgram, decimals: solana.decimals, supplyRaw: solana.supplyRaw, mintAuthority: solana.mintAuthority, freezeAuthority: solana.freezeAuthority, extensions: solana.extensions, transferHook: solana.transferHook, authorityEvents: solana.authorityEvents },
+    limitations: ["Current mint state and sampled authority events do not constitute a complete historical token lifecycle.", "Extension presence is not by itself proof of malicious intent."],
+  }), ...poolEvidenceRecords];
+  if (graphRows.length && graph) tokenEvidence.push(createBlockchainEvidence({
+    id: `solana:${mint}:market-integrity-graph`, network: "solana", family: "solana", subject: mint,
+    subjectType: "token", evidenceType: "sampled_market_relationship_graph", source: "CoinGecko indexed trade sample + Jasnyx graph analysis", sourceKind: "indexer",
+    verification: "provider_reported", status: "partial", nativeReference: {},
+    raw: { senderAddressCount: graph.senderAddressCount, poolCount: graph.poolCount, repeatedAddressPairs: graph.repeatedAddressPairs, sendersAcrossMultiplePools: graph.sendersAcrossMultiplePools, timingClusterTotal: graph.timingClusterTotal, timingClusterDisplayCap: graph.timingClusterDisplayCap, timingClustersDisplayed: graph.timingClusters.length },
+    limitations: ["Graph is derived from a bounded indexed trade sample, not full-chain surveillance.", "Observed relationships do not establish common ownership, coordination or manipulation."],
+  }));
+  if (transactionIntelligence?.quote) tokenEvidence.push(createBlockchainEvidence({
+    id: `solana:${mint}:transaction-quote:${assessment.id}`, network: "solana", family: "solana", subject: mint,
+    subjectType: "transaction", evidenceType: "indicative_transaction_quote", source: transactionIntelligence.quote.provider,
+    sourceKind: "parsed_provider", verification: "provider_reported", status: transactionIntelligence.quote.status === "quoted" ? "partial" : "unavailable",
+    nativeReference: transactionIntelligence.quote.contextSlot === null ? {} : { slot: transactionIntelligence.quote.contextSlot },
+    raw: transactionIntelligence.quote, limitations: ["This is an indicative quote, not an executed transaction or on-chain settlement record.", "Quote freshness and route availability can change before execution."],
+  }));
+  assessment.blockchainIntelligence = {
+    family: "solana", nativeReferenceModel: "signature + slot",
+    capabilities: [
+      { id: "token_identity", label: "Token identity", status: tokenIdentityStatus, source: "CoinGecko Onchain token index", detail: market.name || market.symbol ? "Token name or symbol returned by indexed metadata." : "Token identity metadata was incomplete; mint address remains the investigation key." },
+      { id: "mint_state", label: "Mint state and authorities", status: solana.mintVerified ? "completed" : "unavailable", source: "Solana RPC", detail: solana.mintVerified ? "Current mint account state independently queried." : solana.error ?? "Mint verification unavailable." },
+      { id: "pool_evidence", label: "Pool identity and reserve evidence", status: market.topPools.length ? "partial" : "unavailable", source: "CoinGecko Onchain pool index", detail: `${market.topPools.length} pool observations; provider reserve values are kept separate from freshness and independent validation.` },
+      { id: "market_integrity_graph", label: "Market Integrity Graph", status: graphRows.length ? "partial" : "unavailable", source: "Indexed trade sample", detail: graphRows.length ? `${graph.timingClusterTotal} five-minute clusters identified in the bounded sample; at most 20 cluster records displayed.` : "No trade sample available for graph construction." },
+      { id: "transaction_intelligence", label: "Transaction quote intelligence", status: !transactionIntelligence ? "not_applicable" : transactionIntelligence.status === "quoted" ? "partial" : "unavailable", source: transactionIntelligence?.quote?.provider ?? null, detail: !transactionIntelligence ? "No transaction intent was supplied." : "Quote-only evidence; no transaction was built, signed or submitted." },
+      { id: "wallet_authorization_monitoring", label: "Wallet authorization monitoring", status: "not_applicable", source: null, detail: "This is a token assessment; wallet-level delegate and approval monitoring belongs to Wallet Intelligence." },
+    ],
+    evidence: tokenEvidence,
+  };
   if(transactionIntelligence?.quoteSweep){
     for(const item of transactionIntelligence.quoteSweep)assessment.riskScenarios?.push({
       id:`jupiter-quote-${item.notionalUsd}`,title:`Jupiter route quote at $${item.notionalUsd.toLocaleString("en-US")} notional`,

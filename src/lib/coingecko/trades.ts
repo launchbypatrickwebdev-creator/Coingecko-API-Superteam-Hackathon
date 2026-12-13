@@ -235,16 +235,18 @@ export function buildMarketIntegrityGraph(
   for(const [pair,v] of [...pairs.entries()].filter(([,v])=>v.count>1).sort((a,b)=>b[1].count-a[1].count).slice(0,20)){const [from,to]=pair.split("|");if(addressEntries.has(from)&&addressEntries.has(to))edges.push({from,to,type:"repeated_address_pair",count:v.count,volumeUsd:v.volumeKnown&&v.volumeComplete?v.volume:null});}
   const repeated=[...pairs.values()].filter(v=>v.count>1).length;
   const multi=[...senderPool.values()].filter(poolMap=>poolMap.size>1&&new Set([...poolMap.values()].flatMap(x=>[...x])).size>1).length;
-  const timingClusters=[...minuteBuckets.entries()].filter(([,v])=>v.count>=3&&v.senders.size>=2).map(([bucket,v])=>({bucket,tradeCount:v.count,senderAddressCount:v.senders.size})).slice(0,20);
+  const allTimingClusters=[...minuteBuckets.entries()].filter(([,v])=>v.count>=3&&v.senders.size>=2).map(([bucket,v])=>({bucket,tradeCount:v.count,senderAddressCount:v.senders.size})).sort((a,b)=>a.bucket.localeCompare(b.bucket));
+  const timingClusterTotal=allTimingClusters.length;
+  const timingClusters=allTimingClusters.slice(0,20);
   const signals:string[]=[];
   if(repeated) signals.push(`${repeated} address pairs interacted more than once in the sampled trades; repeated interaction is not proof of coordination.`);
   if(multi) signals.push(`${multi} sampled senders traded across multiple observed pools.`);
-  if(timingClusters.length) signals.push(`${timingClusters.length} five-minute buckets contained at least three sampled trades; clustering alone is not proof of manipulation.`);
+  if(timingClusterTotal) signals.push(`${timingClusterTotal} five-minute buckets contained at least three sampled trades and two distinct identified senders (${timingClusters.length} records displayed; display cap 20); clustering alone is not proof of manipulation.`);
   if(!signals.length) signals.push("No repeated-pair or timing-cluster signal was identified in this sample; incomplete sender attribution may conceal relationships.");
   if(candles.length)signals.push(`${Math.min(candles.length,30)} token-level OHLCV observations are included as temporal context; nearest-time links are associations, not causal relationships.`);
   signals.push("Pool-level USD volume is withheld where one sampled transaction spans multiple pools because its notional cannot safely be attributed to each pool.");
   signals.push("Historical pool-specific liquidity depth is not available in this graph unless the provider returns dated pool reserve observations; current reserve snapshots are not a liquidity time series.");
-  return {senderAddressCount:senders.size,poolCount:pools.size,repeatedAddressPairs:repeated,sendersAcrossMultiplePools:multi,timingClusters,nodes,edges:edges.slice(0,300),signals,sampleOnly:true};
+  return {senderAddressCount:senders.size,poolCount:pools.size,repeatedAddressPairs:repeated,sendersAcrossMultiplePools:multi,timingClusterTotal,timingClusterDisplayCap:20,timingClusters,nodes,edges:edges.slice(0,300),signals,sampleOnly:true};
 }
 const PER_PAGE = 300;
 const MAX_PAGES = 3;

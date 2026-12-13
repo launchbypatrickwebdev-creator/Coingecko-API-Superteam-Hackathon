@@ -164,3 +164,70 @@
 .coverage-status-grid span{font-size:9px;color:#91a0ad;text-transform:uppercase;letter-spacing:.4px}
 .pool-row-group{padding:5px 0;border-top:1px solid #263441}
 @media(max-width:600px){.coverage-status-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+.blockchain-intel .blockchain-tx-list { display: grid; gap: 0; }
+.blockchain-intel .blockchain-tx-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); }
+.blockchain-intel .blockchain-tx-row:last-child { border-bottom: 0; }
+.blockchain-intel .blockchain-tx-row > div { min-width: 0; display: grid; gap: 4px; }
+.blockchain-intel .blockchain-tx-row b { overflow-wrap: anywhere; }
+.blockchain-intel .blockchain-tx-row small, .blockchain-intel .data-row small { display: block; margin-top: 4px; color: var(--muted, #8b929d); font-size: 11px; overflow-wrap: anywhere; }
+.blockchain-intel .data-row > span { min-width: 0; }
+.blockchain-intel .data-row > span small { max-width: 520px; }
+.blockchain-intel .data-row > b { text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .blockchain-intel .blockchain-tx-row { align-items: flex-start; flex-direction: column; }
+}
+
+/* Solana Meme & Launchpad Intelligence */
+.meme-intel{display:flex;flex-direction:column;gap:18px}.meme-filter-panel,.meme-detail{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:20px}.meme-panel-title{display:flex;align-items:center;gap:11px;margin-bottom:17px;color:var(--mint)}.meme-panel-title h3,.meme-result-head h3{margin:0;color:var(--text);font:700 14px Manrope}.meme-panel-title p,.meme-result-head p{margin:4px 0 0;color:var(--muted);font-size:11px}.meme-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.meme-filter-grid label,.meme-quote-form label{display:flex;flex-direction:column;gap:8px;color:#aebbc5;font-size:11px}.meme-filter-grid select,.meme-quote-form input{width:100%;min-height:39px;border:1px solid var(--line);background:#0b1219;color:var(--text);border-radius:7px;padding:0 10px;font:11px 'DM Sans'}.meme-chip-row{display:flex;gap:6px;flex-wrap:wrap}.meme-chip,.secondary-button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#0c141c;color:#aab9c4;border-radius:7px;padding:8px 10px;font-size:10px}.meme-chip.selected{border-color:#37634f;background:#14271f;color:var(--mint)}.meme-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;flex-wrap:wrap}.meme-check{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px}.primary-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #356b53;background:#173629;color:#b9f1d5;border-radius:7px;padding:10px 15px;font-size:11px;font-weight:700}.primary-button:disabled{opacity:.55;cursor:wait}.meme-inline-warning,.meme-error{display:flex;align-items:flex-start;gap:8px;color:#e7c27e;background:#2a2114;border:1px solid #584326;border-radius:8px;padding:10px 12px;font-size:11px;line-height:1.5}.meme-error{color:#f0a1a1;background:#2a1719;border-color:#553033}.meme-result-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.meme-table-wrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}.meme-table{width:100%;border-collapse:collapse;min-width:850px;text-align:left}.meme-table th{padding:12px 13px;background:#111b25;color:#8294a2;font:9px 'DM Mono';letter-spacing:.6px;text-transform:uppercase}.meme-table td{padding:13px;border-top:1px solid var(--line);font-size:10px;color:#c5d0d8;white-space:nowrap}.meme-table tbody tr{cursor:pointer}.meme-table tbody tr:hover,.meme-table tbody tr.active{background:#14251f}.meme-table td:first-child b,.meme-table td:first-child small{display:block}.meme-table td:first-child b{font-size:11px;color:#e3ebef}.meme-table td:first-child small{margin-top:4px;color:#81929f;font:9px 'DM Mono'}.meme-status{border-radius:20px;padding:4px 7px;font:9px 'DM Mono';background:#202b34;color:#b5c1c9}.meme-status.active{background:#17372a;color:#91e2b6}.meme-status.declining{background:#3a2d19;color:#e9c17b}.meme-status.inactive{background:#3b2023;color:#f09b9b}.meme-detail{background:#0e171f}.meme-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.meme-detail-grid div{display:flex;flex-direction:column;gap:5px;min-width:0}.meme-detail-grid small,.meme-quote-result small{font-size:9px;color:var(--muted)}.meme-detail-grid b{font-size:10px;overflow-wrap:anywhere;color:#d7e1e7;font-weight:500}.meme-detail-grid .mono{font:9px 'DM Mono'}.meme-quote-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:12px}.meme-quote-result{display:flex;gap:28px;align-items:center;flex-wrap:wrap;margin-top:15px;padding:14px;background:#101e19;border:1px solid #274635;border-radius:8px}.meme-quote-result div{display:flex;flex-direction:column;gap:5px}.meme-quote-result strong{font:700 17px Manrope;color:var(--mint)}.meme-quote-result p{flex-basis:100%;margin:0;color:var(--muted);font-size:10px}.meme-limitations{padding:13px 16px;border:1px solid var(--line);border-radius:9px;background:#0d141b;color:#9aa9b5;font-size:10px;line-height:1.65}.meme-limitations b{color:#c7d3db}.meme-limitations ul{padding-left:17px;margin:8px 0 0}.meme-limitations li{margin:4px 0}.spin{animation:meme-spin 1s linear infinite}@keyframes meme-spin{to{transform:rotate(360deg)}}@media(max-width:900px){.meme-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.meme-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.meme-filter-grid,.meme-quote-form,.meme-detail-grid{grid-template-columns:1fr}.meme-result-head{align-items:flex-start;flex-direction:column}}
+
+.meme-api-trace{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#0c141b;color:#9cabb6;font-size:10px}.meme-api-trace summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none}.meme-api-trace code,.meme-api-trace small{display:block;margin-top:9px;overflow-wrap:anywhere;color:#8ea2ad;font:9px "DM Mono"}.meme-api-trace small{font-family:"DM Sans";}
+
+.meme-history-line{margin-top:12px;padding:10px 12px;background:#101a22;border:1px solid var(--line);border-radius:7px;color:#9eb0bb;font-size:10px;line-height:1.6}.meme-history-line b{color:#d1dde3}
+
+.meme-quote-buttons{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.meme-capacity-result{margin-top:14px;padding:14px;border:1px solid #3d503e;background:#111d18;border-radius:8px}.meme-capacity-result>b{font-size:11px;color:#cfe8d8}.meme-capacity-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:10px}.meme-capacity-grid div{display:flex;flex-direction:column;gap:5px}.meme-capacity-grid small{color:#93a69c;font-size:9px}.meme-capacity-grid strong{font:700 14px Manrope;color:var(--mint)}.meme-capacity-grid span,.meme-capacity-result p{color:#98a8a0;font-size:9px}.meme-capacity-result p{margin:10px 0 0;line-height:1.5}@media(max-width:600px){.meme-capacity-grid{grid-template-columns:1fr}}
+
+.meme-empty-note{margin:0;color:#94a5af;font-size:10px;line-height:1.6}.meme-panel-title .meme-status{margin-left:auto}
+
+.meme-pagination{display:flex;justify-content:center;align-items:center;gap:14px;color:var(--muted);font-size:10px}.meme-pagination button:disabled{opacity:.35;cursor:not-allowed}
+
+.meme-provider-separation{margin-top:12px;padding:11px 12px;background:#111a22;border:1px solid var(--line);border-radius:7px}.meme-provider-separation b{font-size:10px;color:#d5e0e6}.meme-provider-separation p{margin:5px 0 0;color:#9aabb6;font-size:9px;line-height:1.6}
+
+.meme-screening-flags{margin-top:12px;padding:11px 12px;background:#211b13;border:1px solid #554328;border-radius:7px;color:#d8c18e}.meme-screening-flags>b{font-size:10px}.meme-screening-flags ul{margin:7px 0;padding-left:17px;font-size:9px;line-height:1.6}.meme-screening-flags small{color:#a99a7c;font-size:9px}
+
+/* Paper / Obsidian workspace themes */
+.theme-toggle{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--panel);color:var(--text);font-size:10px}
+.app-shell[data-theme="paper"]{--bg:#f4f6f7;--panel:#ffffff;--panel2:#eef2f4;--line:#d7e0e5;--muted:#63727c;--text:#1b2a33;--mint:#147a55;--mint2:#17875f;--blue:#286a9d;--red:#b13f47;--amber:#94620d;background:var(--bg);color:var(--text)}
+.app-shell[data-theme="paper"] .sidebar{background:#e9eef1;border-right-color:#d3dde2}
+.app-shell[data-theme="paper"] .brand strong,.app-shell[data-theme="paper"] .breadcrumb b,.app-shell[data-theme="paper"] .page-heading h1,.app-shell[data-theme="paper"] h2,.app-shell[data-theme="paper"] h3{color:#1b2a33}
+.app-shell[data-theme="paper"] .brand-mark{background:#e0eee8;border-color:#b8d7c9;color:#147a55}
+.app-shell[data-theme="paper"] .side-link{color:#53636d}
+.app-shell[data-theme="paper"] .side-link.active{background:#e0eee8;border-color:#b8d7c9;color:#126b4a}
+.app-shell[data-theme="paper"] .side-link.muted,.app-shell[data-theme="paper"] .sidebar-foot,.app-shell[data-theme="paper"] .breadcrumb{color:#64747e}
+.app-shell[data-theme="paper"] .connection-card{background:#e4eee8;border-color:#c5d9ce}
+.app-shell[data-theme="paper"] .connection-card p,.app-shell[data-theme="paper"] .connection-title{color:#285b45}
+.app-shell[data-theme="paper"] .topbar{background:#f8fafb;border-bottom-color:#d7e0e5}
+.app-shell[data-theme="paper"] .network-pill{background:#fff;color:#53636d;border-color:#d7e0e5}
+.app-shell[data-theme="paper"] .theme-toggle{background:#fff;color:#263640;border-color:#d7e0e5}
+.app-shell[data-theme="paper"] .search-panel,.app-shell[data-theme="paper"] .data-card,.app-shell[data-theme="paper"] .wallet-search-card,.app-shell[data-theme="paper"] .meme-filter-panel,.app-shell[data-theme="paper"] .meme-detail,.app-shell[data-theme="paper"] .history-panel{background:#fff;border-color:#d7e0e5;color:#263640}
+.app-shell[data-theme="paper"] .meme-table-wrap{background:#fff;border-color:#d7e0e5}
+.app-shell[data-theme="paper"] .meme-table th{background:#edf2f4;color:#5d6c76}
+.app-shell[data-theme="paper"] .meme-table td{color:#34434c;border-top-color:#e1e7ea}
+.app-shell[data-theme="paper"] .meme-table td:first-child b{color:#1b2a33}
+.app-shell[data-theme="paper"] .meme-table tbody tr:hover,.app-shell[data-theme="paper"] .meme-table tbody tr.active{background:#eaf3ee}
+.app-shell[data-theme="paper"] .meme-filter-grid select,.app-shell[data-theme="paper"] .meme-quote-form input{background:#fff;color:#1b2a33;border-color:#d3dde2}
+.app-shell[data-theme="paper"] .meme-chip,.app-shell[data-theme="paper"] .secondary-button{background:#fff;color:#34434c;border-color:#d3dde2}
+.app-shell[data-theme="paper"] .meme-chip.selected{background:#e5f2eb;color:#126b4a;border-color:#b8d7c9}
+.app-shell[data-theme="paper"] .meme-api-trace,.app-shell[data-theme="paper"] .meme-limitations,.app-shell[data-theme="paper"] .meme-history-line,.app-shell[data-theme="paper"] .meme-provider-separation{background:#f2f5f6;border-color:#d7e0e5;color:#52616b}
+.app-shell[data-theme="paper"] .meme-provider-separation b,.app-shell[data-theme="paper"] .meme-detail-grid b{color:#263640}
+.app-shell[data-theme="paper"] .meme-api-trace code,.app-shell[data-theme="paper"] .meme-api-trace small{color:#52616b}
+.app-shell[data-theme="paper"] .meme-screening-flags{background:#fff8e9;border-color:#ead6a8;color:#775516}
+.app-shell[data-theme="paper"] .meme-screening-flags small{color:#846d40}
+.app-shell[data-theme="paper"] .meme-quote-result,.app-shell[data-theme="paper"] .meme-capacity-result{background:#edf5f0;border-color:#c5d9ce}
+.app-shell[data-theme="paper"] .meme-capacity-result>b{color:#285b45}
+.app-shell[data-theme="paper"] .meme-capacity-grid span,.app-shell[data-theme="paper"] .meme-capacity-result p{color:#53675d}
+.app-shell[data-theme="paper"] .meme-inline-warning{background:#fff8e9;border-color:#ead6a8;color:#775516}
+.app-shell[data-theme="paper"] .meme-error{background:#fff0f0;border-color:#e7c3c5;color:#96383f}
+.app-shell[data-theme="paper"] .meme-empty-note,.app-shell[data-theme="paper"] .meme-result-head p,.app-shell[data-theme="paper"] .meme-panel-title p{color:#64747e}
+.app-shell[data-theme="paper"] .main-footer{color:#71818b}

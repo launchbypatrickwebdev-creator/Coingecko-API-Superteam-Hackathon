@@ -1,7 +1,7 @@
 import type { MarketData, SolanaData, TransactionIntent, TransactionIntelligence, TransactionQuote, RiskScenario } from "@/types";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const JUPITER_DEFAULT = "https://lite-api.jup.ag/swap/v1/quote";
+const JUPITER_DEFAULT = "https://api.jup.ag/swap/v1/quote";
 
 export async function assessTransactionIntent(
   mint: string, market: MarketData, solana: SolanaData, intent: TransactionIntent,
@@ -36,14 +36,23 @@ export async function assessTransactionIntent(
   if (amountRaw === "0") return { intent, status:"insufficient_data", riskLevel:"unknown", reasons:[...reasons,"The requested notional could not be converted into a valid input amount."], reserveRatioPct, quote:null, selectedPoolMatched:false, selectedPoolNote:"A selected pool address is contextual only; no pool-specific route was enforced." };
   const inputMint = intent.direction === "buy" ? USDC : mint;
   const outputMint = intent.direction === "buy" ? mint : USDC;
-  const base=(process.env.JUPITER_QUOTE_API_URL || JUPITER_DEFAULT).replace(/\/+$/,"");
+  const configuredBase = process.env.JUPITER_QUOTE_API_URL?.trim() || "";
+  const hasApiKey = Boolean(process.env.JUPITER_API_KEY?.trim());
+  const safeConfiguredBase = configuredBase && !/lite-api\.jup\.ag|quote-api\.jup\.ag/i.test(configuredBase)
+    ? configuredBase : "";
+  const base = ((hasApiKey && safeConfiguredBase) || (hasApiKey ? JUPITER_DEFAULT : "https://api.jup.ag/swap/v2/order")).replace(/\/+$/, "");
   let quote: TransactionQuote;
   try {
     const url=new URL(base);
     url.searchParams.set("inputMint",inputMint); url.searchParams.set("outputMint",outputMint);
-    url.searchParams.set("amount",amountRaw); url.searchParams.set("slippageBps","100");
-    url.searchParams.set("restrictIntermediateTokens","true");
-    const response=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(12000)});
+    url.searchParams.set("amount",amountRaw);
+    if (hasApiKey && base.includes("/swap/v1/quote")) {
+      url.searchParams.set("slippageBps","100");
+      url.searchParams.set("instructionVersion","V2");
+    }
+    const headers: Record<string,string> = { accept: "application/json" };
+    if (hasApiKey) headers["x-api-key"] = process.env.JUPITER_API_KEY!;
+    const response=await fetch(url,{headers,cache:"no-store",signal:AbortSignal.timeout(12000)});
     if(!response.ok) throw new Error(`Jupiter quote service returned HTTP ${response.status}.`);
     const data=await response.json();
     if(data?.outAmount===undefined||data?.outAmount===null)throw new Error("Jupiter quote response did not include an output amount.");

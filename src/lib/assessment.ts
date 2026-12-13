@@ -62,10 +62,10 @@ export function buildAssessment(
   if (market.topPools.length) {
     count((market.poolComparison?.verifiedPoolCount ?? 0) > 0);
     const poolReserveReconciled = market.poolComparison?.reconciliationStatus === "reconciled";
-    add("liquidity", "Indexed liquidity pool comparison", `${market.topPools.length} pool records returned. Largest pool share of provider-reported reserve sum: ${market.poolComparison?.largestPoolSharePct?.toFixed(1) ?? "unavailable"}%; top-three share: ${market.poolComparison?.topThreePoolSharePct?.toFixed(1) ?? "unavailable"}%. ${poolReserveReconciled ? "Reserve sources reconciled." : "Pool-share percentages are provisional because reserve sources are not reconciled."}`,
+    add("liquidity", "Indexed liquidity pool comparison", `${market.topPools.length} pool records returned. Largest pool share of raw positive identity-matched provider-reported reserve sum: ${market.poolComparison?.largestPoolSharePct?.toFixed(1) ?? "unavailable"}%; top-three share: ${market.poolComparison?.topThreePoolSharePct?.toFixed(1) ?? "unavailable"}%. ${poolReserveReconciled ? "Freshness-qualified reserve sources reconciled." : "Raw provider-value shares are provisional; freshness and independent reserve validation are separate."}`,
       poolReserveReconciled && (market.poolComparison?.largestPoolSharePct ?? 0) > policy.maxSinglePoolSharePercent ? "medium" : "info",
       market.successfulEndpoints.find((x) => x.endsWith("/pools")) ?? "CoinGecko embedded top pools",
-      market.poolComparison, "Only returned provider records are included. Identity matching is not independent reserve validation, and reserve shares are not executable depth.");
+      market.poolComparison, "Only returned provider records are included. Shares use raw positive identity-matched provider USD values; they do not establish freshness, on-chain token-account balances, USD conversion accuracy or executable depth.");
     if (poolReserveReconciled && market.poolComparison?.largestPoolSharePct !== null && market.poolComparison?.largestPoolSharePct !== undefined
       && market.poolComparison.largestPoolSharePct > policy.maxSinglePoolSharePercent) points += 12;
   } else limitations.push("No indexed pool records were returned; venue concentration cannot be assessed.");
@@ -93,7 +93,7 @@ export function buildAssessment(
     if ((ind.historical.dailyReturnVolatilityPct ?? 0) >= 15) points += 10;
     if ((ind.historical.latestVolumeVsMedian ?? 0) >= 4) points += 8;
     add("history", "Historical OHLCV analysis",
-      `${ind.historical.observations} daily observations; period move ${ind.historical.periodChangePct?.toFixed(2) ?? "—"}%; daily return volatility ${ind.historical.dailyReturnVolatilityPct?.toFixed(2) ?? "—"}%; max drawdown ${ind.historical.maxDrawdownPct?.toFixed(2) ?? "—"}%; latest/median volume ${ind.historical.latestVolumeVsMedian?.toFixed(2) ?? "—"}×.`,
+      `${ind.historical.observations} daily observations (${ind.historical.returnObservations} returns); period move ${ind.historical.periodChangePct?.toFixed(2) ?? "—"}%; daily return volatility ${ind.historical.dailyReturnVolatilityPct === null ? `Insufficient observations (${ind.historical.returnObservations}; ${ind.historical.minimumReturnObservations} required)` : `${ind.historical.dailyReturnVolatilityPct.toFixed(2)}%`}; max drawdown ${ind.historical.maxDrawdownPct?.toFixed(2) ?? "—"}%; latest/median volume ${ind.historical.latestVolumeVsMedian?.toFixed(2) ?? "—"}×.` ,
       (ind.historical.dailyReturnVolatilityPct ?? 0) >= 15 || (ind.historical.latestVolumeVsMedian ?? 0) >= 4 ? "medium" : "info",
       market.successfulEndpoints.find((x) => x.includes("/ohlcv/")) ?? "CoinGecko Onchain OHLCV", ind.historical,
       "Volatility and volume outliers are descriptive signals. The sampled history is not a complete market manipulation test.");
@@ -140,7 +140,7 @@ export function buildAssessment(
       `${trade.sampleSize} trades sampled across ${trade.poolCount ?? 1} pools; ${trade.buyCount} buys, ${trade.sellCount} sells, ${trade.uniqueSenders} identifiable senders; ${trade.flaggedAnomalousCount} provider-flagged anomalous trades; ${trade.largeTradeCount ?? 0} trades at least 5× the sample median; median trade ${trade.medianTradeUsd === null ? "—" : money(trade.medianTradeUsd)}; largest sender volume share ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "—"}%.`,
       (trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent || trade.flaggedAnomalousCount > 0 ? "medium" : "info",
       market.successfulEndpoints.find((x) => x.endsWith("/trades")) ?? "CoinGecko Onchain trades",
-      trade, `Trade feed is a bounded recent sample across ${trade.poolCount ?? 1} observed pools. Overall largest sender share is ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "unavailable"}%; largest system-wallet candidate share of total sampled USD volume is ${trade.identifiedWalletTopSharePct?.toFixed(1) ?? "unavailable"}%; executable-program/pool infrastructure share is ${trade.infrastructureSenderTopSharePct?.toFixed(1) ?? "unavailable"}%. ${trade.senderClassification?.note ?? "Sender classifications unavailable."}  Requested up to ${trade.maxRequestedPerEndpoint ?? 300} records per endpoint. ${trade.coverageLabel ?? "Not exhaustive."} Provider anomaly flags are not a fraud determination. Sender-address attribution may be incomplete; sample concentration is not proof of wash trading.`);
+      trade, `Trade feed is a bounded recent sample across ${trade.poolCount ?? 1} observed pools. Overall largest sender share is ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "unavailable"}%; largest wallet-candidate account share of total sampled USD volume is ${trade.identifiedWalletTopSharePct?.toFixed(1) ?? "unavailable"}%; executable-program/pool infrastructure share is ${trade.infrastructureSenderTopSharePct?.toFixed(1) ?? "unavailable"}%. ${trade.senderClassification?.note ?? "Sender classifications unavailable."}  Requested up to ${trade.maxRequestedPerEndpoint ?? 300} records per endpoint. ${trade.coverageLabel ?? "Not exhaustive."} Provider anomaly flags are not a fraud determination. Sender-address attribution may be incomplete; wallet-candidate accounts are not verified people or beneficial owners, and sample concentration is not proof of wash trading.`);
   } else limitations.push("No usable recent trade sample was returned; trade-pattern analysis is unavailable.");
 
   if (marketGraph) {
@@ -231,8 +231,10 @@ export function buildAssessment(
   }
 
   for (const unavailable of market.unavailableEndpoints) {
-    limitations.push(`CoinGecko endpoint unavailable (${unavailable.endpoint}): ${unavailable.reason}`);
-    add("data", "CoinGecko source unavailable", unavailable.reason, "medium", unavailable.endpoint,
+    limitations.push(`Source endpoint unavailable (${unavailable.endpoint}): ${unavailable.reason}`);
+    const sourceLabel = unavailable.endpoint.toLowerCase().includes("bitquery") ? "Bitquery source unavailable"
+      : unavailable.endpoint.toLowerCase().includes("helius") ? "Helius source unavailable" : "CoinGecko source unavailable";
+    add("data", sourceLabel, unavailable.reason, "medium", unavailable.endpoint,
       { endpoint: unavailable.endpoint, reason: unavailable.reason }, "No conclusion is drawn from an unavailable endpoint.");
   }
 
@@ -269,7 +271,9 @@ export function buildAssessment(
   ];
   const sourcesFailed = [
     ...(!solana.mintVerified ? ["Solana RPC"] : solana.error ? ["Some Solana RPC checks"] : []),
-    ...(market.unavailableEndpoints.length ? ["Some CoinGecko endpoints"] : []),
+    ...(market.unavailableEndpoints.some(x => x.endpoint.toLowerCase().includes("bitquery")) ? ["Bitquery holder-reconstruction endpoint"] : []),
+    ...(market.unavailableEndpoints.some(x => !x.endpoint.toLowerCase().includes("bitquery") && !x.endpoint.toLowerCase().includes("helius")) ? ["Some CoinGecko endpoints"] : []),
+    ...(market.unavailableEndpoints.some(x => x.endpoint.toLowerCase().includes("helius")) ? ["Some Helius endpoints"] : []),
     ...(solana.authorityHistoryCoverage === "unavailable" ? ["Authority-history sampling"] : []),
   ];
   const applicableSteps = agentTrace.filter(step => step.status !== "skipped");

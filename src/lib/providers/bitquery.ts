@@ -28,6 +28,13 @@ export interface BitqueryHolderResult {
 function key(): string | null {
   return process.env.BITQUERY_API_KEY?.trim() || null;
 }
+type BitqueryFailureCode = "CREDITS_EXHAUSTED" | "RATE_LIMITED" | "AUTHENTICATION_FAILED" | "QUERY_FAILED";
+class BitqueryProviderError extends Error {
+  constructor(readonly code: BitqueryFailureCode, message: string) { super(message); this.name = "BitqueryProviderError"; }
+}
+function isNonRetryableAccessError(error: unknown): boolean {
+  return error instanceof BitqueryProviderError && error.code !== "QUERY_FAILED";
+}
 async function graphql(endpoint: string, query: string, variables: Record<string, unknown>): Promise<any> {
   const token = key();
   if (!token) throw new Error("BITQUERY_API_KEY is not configured.");
@@ -40,7 +47,14 @@ async function graphql(endpoint: string, query: string, variables: Record<string
   });
   const payload = await response.json().catch(() => null) as any;
   if (!response.ok || payload?.errors?.length) {
-    throw new Error(payload?.errors?.[0]?.message || `Bitquery returned HTTP ${response.status}.`);
+    const message = String(payload?.errors?.[0]?.message || payload?.message || `Bitquery returned HTTP ${response.status}.`);
+    const lower = message.toLowerCase();
+    if (response.status === 402 || /points limit|not enough points|points exhausted|credit limit|credits exhausted|quota exceeded|no active billing period|billing period expired/.test(lower)) {
+      throw new BitqueryProviderError("CREDITS_EXHAUSTED", "Bitquery credits or billing allowance are exhausted. No further Bitquery dataset fallback was attempted; wait for renewal or review the plan.");
+    }
+    if (response.status === 429) throw new BitqueryProviderError("RATE_LIMITED", "Bitquery rate limit reached. No additional Bitquery request was attempted.");
+    if (response.status === 401 || response.status === 403) throw new BitqueryProviderError("AUTHENTICATION_FAILED", `Bitquery authentication or access was rejected (HTTP ${response.status}). Check the API token and dataset permissions.`);
+    throw new BitqueryProviderError("QUERY_FAILED", message);
   }
   return payload?.data;
 }
@@ -160,7 +174,8 @@ export async function getBitquerySolanaHolders(
   let currentData: any = null;
   try {
     currentData = await graphql(V1_ENDPOINT, HISTORICAL_QUERY, { token: mint, since, till: currentIso });
-  } catch {
+  } catch (error) {
+    if (isNonRetryableAccessError(error)) throw error;
     currentData = null;
   }
   const currentRows = currentData?.solana;
@@ -210,6 +225,7 @@ export async function getBitquerySolanaHolders(
     || currentResultRows.outflow.length >= 25_000 || ownerResolutionCapped || unresolvedOwnerAddresses > 0;
 
   let historySnapshot: BitqueryHolderResult["historySnapshot"] = null;
+  let historyError: string | null = null;
   try {
     const historicalData = await graphql(V1_ENDPOINT, HISTORICAL_QUERY, { token: mint, since, till: historyDate });
     const historic = historicalData?.solana;
@@ -237,8 +253,9 @@ export async function getBitquerySolanaHolders(
         historySnapshot = { asOf: historyDate, uniqueHolders: histSummary.uniqueHolders, top10Percent: histSummary.top10Percent, top20Percent: histSummary.top20Percent, denominator: "reconstructed_net_positive_balances" };
       }
     }
-  } catch {
+  } catch (error) {
     historySnapshot = null;
+    historyError = error instanceof Error ? error.message : "Historical Bitquery snapshot unavailable.";
   }
 
   return {
@@ -246,6 +263,6 @@ export async function getBitquerySolanaHolders(
     top20Percent: sampleCapReached ? null : summary.top20Percent, source: "Bitquery Solana V1 transfer-based historical balance reconstruction",
     asOf: currentIso, historical: true, historySnapshot,
     sampleCapReached,
-    note: "Balances are reconstructed from provider transfer history. Jasnyx resolves up to 2,500 returned transfer addresses to their on-chain owner and aggregates only addresses that could be resolved as token-account owners or system wallets. Unresolved addresses are excluded from owner concentration. The 25,000-row per-alias provider cap, 2,500-address owner-resolution limit and unresolved addresses limit completeness; concentration is suppressed when the returned sample cannot support it. Historical concentration uses reconstructed net-positive holder balances as its denominator. This is not a beneficial-ownership determination.",
+    note: `Balances are reconstructed from provider transfer history. Jasnyx resolves up to 2,500 returned transfer addresses to their on-chain owner and aggregates only addresses that could be resolved as token-account owners or system wallets. Unresolved addresses are excluded from owner concentration. The 25,000-row per-alias provider cap, 2,500-address owner-resolution limit and unresolved addresses limit completeness; concentration is suppressed when the returned sample cannot support it. Historical concentration uses reconstructed net-positive holder balances as its denominator. This is not a beneficial-ownership determination.${historyError ? ` Historical snapshot follow-up unavailable: ${historyError}` : ""}`,
   };
 }

@@ -113,9 +113,9 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
         <span><i/> Recent signatures and parsed transactions</span>
         <span><i/> USD valuation and PnL unavailable unless a supported source is connected</span>
       </> : <>
-        <span><i/> CoinGecko wallet balances, trades, transfers &amp; PnL</span>
-        <span><i/> Analyst plan or above may be required</span>
-        <span><i/> CoinGecko indexed EVM data</span>
+        <span><i/> Direct EVM RPC account-state verification when an endpoint is configured</span>
+        <span><i/> CoinGecko indexed holdings, trades, transfers &amp; provider-reported PnL</span>
+        <span><i/> Historical transaction decoding and approval monitoring require separate indexers</span>
       </>}</div>
       {error && <div className="error-banner"><ShieldAlert size={16}/><span>{error}</span>
         {network === "solana" && /token mint/i.test(error) && <button className="wallet-open-asset" onClick={() => onInvestigateToken(address.trim())}>Open Token Intelligence</button>}
@@ -135,13 +135,15 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
         <div className="wallet-metric"><span>Estimated priced holdings value</span><b>{money(result.portfolio.totalValueUsd)}</b><small>{result.portfolio.holdings.filter(x => x.valueUsd !== null).length} priced · {result.portfolio.holdingsCount ?? "—"} returned holdings</small></div>
         <div className="wallet-metric"><span>{result.network.family === "solana" ? "Parsed swaps / candidates" : "Sampled trades"}</span><b>{result.activity.tradeCount}</b><small>{result.network.family === "solana" ? "Helius decoded swaps where configured; otherwise RPC balance-delta candidates" : `${result.activity.buyCount} buys · ${result.activity.sellCount} sells`}</small></div>
         <div className="wallet-metric"><span>{result.network.family === "solana" ? "Parsed transfer observations" : "Sampled transfers"}</span><b>{result.activity.transferCount}</b><small>{result.network.family === "solana" ? "Helius Parsed Events or parsed RPC instructions" : `${result.activity.transferPagesFetched} pages · up to 300 rows`}</small></div>
-        <div className="wallet-metric"><span>Evidence coverage</span><b>{result.coverage.score}%</b><small>{result.coverage.successfulEndpoints}/{result.coverage.totalEndpoints} endpoints available</small></div>
+        <div className="wallet-metric"><span>Provider endpoint availability</span><b>{result.coverage.successfulEndpoints}/{result.coverage.totalEndpoints}</b><small>{result.coverage.score}% of queried provider endpoints responded; this is not completeness of wallet evidence</small></div>
       </div>
 
       <div className="wallet-result-grid">
         <section className="data-card">
           <div className="card-heading"><div><h3>Wallet profile</h3><p>Address and activity observations</p></div><span className="source-tag">{result.account.rpcStatus === "checked" ? "SOLANA RPC" : "COINGECKO"}</span></div>
-          <div className="data-row"><span>Account existence</span><b>{result.account.exists === null ? "Not independently verified" : result.account.exists ? "Account found" : "Account not found at query time"}</b></div>
+          <div className="data-row"><span>Direct account verification</span><b>{result.account.rpcStatus==="unavailable"?"Unavailable":result.account.rpcStatus==="not_applicable"?"Not configured for this network":result.account.exists===null?"Unavailable":result.account.exists?"Account found":"Account not found at query time"}</b></div>
+          <div className="data-row"><span>Direct chain RPC verification</span><b>{result.network.family === "solana" ? (result.account.rpcStatus === "checked" ? "Solana account + signature sample checked" : result.account.rpcStatus === "unavailable" ? "Unavailable" : "Not applicable") : (result.account.evmRpc?.status === "checked" ? "EVM account state checked" : result.account.evmRpc?.status === "not_configured" ? "RPC endpoint not configured" : "Unavailable")}</b></div>
+          {result.account.evmRpc && <><div className="data-row"><span>RPC chain / latest block</span><b>{result.account.evmRpc.chainId ?? "Unavailable"} · {result.account.evmRpc.blockNumber ?? "Unavailable"}</b></div><div className="data-row"><span>Native balance (wei)</span><b>{result.account.evmRpc.nativeBalanceWei ?? "Unavailable"}</b></div><div className="data-row"><span>Transaction count / contract code</span><b>{result.account.evmRpc.transactionCount ?? "Unavailable"} · {result.account.evmRpc.contractCodePresent === null ? "Unavailable" : result.account.evmRpc.contractCodePresent ? "Contract" : "No contract code"}</b></div><p className="muted-copy">{result.account.evmRpc.reason ?? "Direct RPC state is queried independently of CoinGecko's indexed wallet data. It does not provide address-wide history or token approval reconstruction."}</p></>}
           <div className="data-row"><span>Unique transaction IDs observed in returned samples</span><b>{result.account.uniqueObservedTransactions ?? "Unavailable"}</b></div>
           <div className="data-row"><span>RPC signatures sampled</span><b>{result.account.rpcStatus === "checked" ? result.account.sampledTransactions : "Not available for this network"}</b></div>
           <div className="data-row"><span>Failed signatures in sample</span><b>{result.account.failedTransactions === null ? "Unavailable" : result.account.failedTransactions}</b></div>
@@ -152,12 +154,15 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
 
         <section className="data-card">
           <div className="card-heading"><div><h3>Portfolio intelligence</h3><p>{result.network.family === "solana" ? "Native SOL and SPL / Token-2022 balances from Solana RPC" : "Point-in-time CoinGecko balance snapshot"}</p></div><span className="source-tag">{result.network.family === "solana" ? "SOLANA RPC" : "COINGECKO"}</span></div>
+          <div className="data-row"><span>Balance sample</span><b>{result.portfolio.holdings.length} returned · {result.portfolio.pricedHoldingsCount} priced · pagination cap {result.portfolio.sampleCapReached?"reached":"not reached"}</b></div>
           <div className="data-row"><span>Top holding share</span><b>{result.portfolio.topHoldingSharePct === null ? "Unavailable" : `${result.portfolio.topHoldingSharePct.toFixed(1)}%`}</b></div>
           <div className="data-row"><span>Top-five holding share</span><b>{result.portfolio.topFiveSharePct === null ? "Unavailable" : `${result.portfolio.topFiveSharePct.toFixed(1)}%`}</b></div>
           <div className="data-row"><span>Holdings with reported reserves below $50k</span><b>{result.portfolio.lowReserveHoldingsCount}</b></div>
-          <div className="data-row"><span>Realized PnL</span><b>{money(result.activity.pnl.realizedUsd)}</b></div>
-          <div className="data-row"><span>Unrealized PnL</span><b>{money(result.activity.pnl.unrealizedUsd)}</b></div>
-          <p className="muted-copy">PnL is provider-calculated and may be unavailable or incomplete for the selected network.</p>
+          <div className="data-row"><span>Provider-reported realized PnL</span><b>{money(result.activity.pnl.realizedUsd)}</b></div>
+          <div className="data-row"><span>Provider-reported unrealized PnL</span><b>{money(result.activity.pnl.unrealizedUsd)}</b></div>
+          <div className="data-row"><span>PnL source status</span><b>{result.activity.pnl.responseStatus === "provider_response" ? "Provider response received" : "Unavailable"}</b></div>
+          <p className="muted-copy">Numeric zero is preserved as a provider-reported $0.00. Missing or non-numeric fields remain Unavailable. This is provider-calculated PnL, not an independently reconstructed result.</p>
+          <details className="evidence-details"><summary>Inspect raw PnL provenance</summary><pre>{JSON.stringify({source:result.activity.pnl.source,responseStatus:result.activity.pnl.responseStatus,realizedRaw:result.activity.pnl.realizedRaw,unrealizedRaw:result.activity.pnl.unrealizedRaw,raw:result.activity.pnl.raw},null,2)}</pre></details>
         </section>
       </div>
 
@@ -238,15 +243,37 @@ export default function WalletIntelligence({ onInvestigateToken }: { onInvestiga
       </section>
 
       <section className="data-card">
-        <div className="card-heading"><div><h3>Endpoint coverage &amp; limitations</h3><p>Every provider result is reported independently</p></div><span className={`source-tag ${result.coverage.label}`}>{result.coverage.label.toUpperCase()} COVERAGE</span></div>
+        <div className="card-heading"><div><h3>Jasnyx Blockchain Intelligence</h3><p>Shared evidence layer · native chain references preserved</p></div><span className="source-tag">{(result.blockchainIntelligence?.family ?? result.network.family).toUpperCase()}</span></div>
+        <div className="data-row"><span>Native reference model</span><b>{result.blockchainIntelligence?.nativeReferenceModel ?? "Unavailable in this older saved report"}</b></div>
+        <div className="data-row"><span>Preserved on-chain evidence records</span><b>{result.blockchainIntelligence?.evidence?.length ?? 0}</b></div>
+        {(result.blockchainIntelligence?.capabilities ?? []).map(capability => <div className="data-row" key={capability.id}><span>{capability.label}</span><b>{capability.status.replaceAll("_", " ")} · {capability.detail}</b></div>)}
+        <p className="muted-copy">Explorer references are navigation aids, not evidence sources. Findings are retrieved from RPC or indexed/parsed providers. A standard RPC query does not equal a complete blockchain scan.</p>
+      </section>
+
+      <section className="data-card">
+        <div className="card-heading"><div><h3>Wallet authorization monitoring</h3><p>Observed delegated permissions and token approval state</p></div><span className="source-tag">READ ONLY</span></div>
+        {result.network.family === "evm" && result.account.evmRpc?.authorizationScan && <>
+          <div className="data-row"><span>Recent approval scan</span><b>{result.account.evmRpc.authorizationScan.status} · {result.account.evmRpc.authorizationScan.fromBlock ?? "—"} to {result.account.evmRpc.authorizationScan.toBlock ?? "—"}</b></div>
+          <div className="data-row"><span>Approval logs / current-state checks</span><b>{result.account.evmRpc.authorizationScan.returnedLogs} logs · {result.account.evmRpc.authorizations.length} records inspected</b></div>
+          {result.account.evmRpc.authorizationScan.sampleCapReached && <p className="muted-copy">Approval log display cap reached; additional records may exist in the scanned window.</p>}
+          {result.account.evmRpc.authorizationScan.currentStateSampleCapReached && <p className="muted-copy">Current allowance/state checks were bounded to the 20 most recent unique approval records.</p>}
+          {result.account.evmRpc.authorizationScan.reason && <p className="muted-copy">{result.account.evmRpc.authorizationScan.reason}</p>}
+        </>}
+        {result.blockchainIntelligence?.evidence?.filter(item => item.evidenceType.includes("approval") || item.evidenceType === "token_account_delegate").map(item => <div className="data-row" key={item.id}><span>{item.evidenceType.replaceAll("_", " ")}</span><b>{JSON.stringify(item.raw)}</b></div>)}
+        {(!result.blockchainIntelligence?.evidence?.some(item => item.evidenceType.includes("approval") || item.evidenceType === "token_account_delegate")) && <p className="muted-copy">No approval or delegate records were returned by the configured bounded query. This does not prove that no older or unindexed authorization exists.</p>}
+        <p className="muted-copy">An observed approval/delegate is not automatically malicious. Jasnyx does not revoke permissions, sign transactions or stop funds from moving. EVM checks cover only the configured recent block window; Solana checks reflect current parsed token-account state, not a complete historical timeline.</p>
+      </section>
+
+      <section className="data-card">
+        <div className="card-heading"><div><h3>Provider endpoint availability &amp; limitations</h3><p>Endpoint responses are not the same as complete wallet evidence</p></div><span className={`source-tag ${result.coverage.label}`}>{result.coverage.successfulEndpoints}/{result.coverage.totalEndpoints} AVAILABLE</span></div>
         {result.endpointChecks.map(check => <div className="data-row" key={check.endpoint}><span>{check.endpoint}</span><b>{check.status}{check.critical ? " · critical capability" : ""}{check.rows !== undefined ? ` · ${check.rows} rows` : ""}{check.pagesFetched !== undefined ? ` · ${check.pagesFetched} pages` : ""}{check.sampleCapReached ? " · sample cap reached" : ""}{check.reason ? ` · ${check.reason}` : ""}</b></div>)}
-        {result.coverage.notes.map((note,i)=><p className="muted-copy" key={i}>{note}</p>)}
+        <p className="muted-copy">An available trades or transfers endpoint that returns zero rows means no rows were returned in that provider response; it does not establish that the wallet has never traded or transferred.</p>{result.coverage.notes.map((note,i)=><p className="muted-copy" key={i}>{note}</p>)}
         {result.limitations.map((note,i)=><p className="muted-copy" key={i}>{note}</p>)}
         <p className="wallet-attribution">Market enrichment: <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko</a>. Solana transaction decoding and token metadata: <a href="https://www.helius.dev/" target="_blank" rel="noreferrer">Helius</a> when configured. Holder analytics: <a href="https://bitquery.io/" target="_blank" rel="noreferrer">Bitquery</a> when configured.</p>
       </section>
     </>}
 
-    {!loading && !result && <div className="wallet-empty"><div><Network size={27}/></div><h3>Investigate a public wallet</h3><p>Start with a Solana address for direct RPC account and signature checks, or choose an EVM network to investigate indexed balances, trades, transfers and PnL through CoinGecko.</p></div>}
+    {!loading && !result && <div className="wallet-empty"><div><Network size={27}/></div><h3>Investigate a public wallet</h3><p>Start with a Solana address for direct RPC account, token-account and signature checks, or choose an EVM network for CoinGecko indexed portfolio/activity evidence plus direct account-state RPC verification when configured.</p></div>}
 
     <section className="wallet-history">
       <div className="history-heading"><div><h3>Recent wallet investigations</h3><p>Saved locally in this browser only</p></div>{history.length > 0 && <button onClick={() => { setHistory([]); window.localStorage.removeItem(HISTORY_KEY); }}>Clear history</button>}</div>
