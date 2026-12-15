@@ -126,7 +126,7 @@ export function comparePools(pools: PoolData[], tokenReserveUsd: number | null =
     : !freshnessVerified.length ? "insufficient_data"
     : discrepancy !== null && discrepancy >= 20 ? "material_discrepancy"
     : reserveToMarketCap !== null && reserveToMarketCap > 5 ? "extreme_reserve_to_market_cap"
-    : tokenReserveUsd === null || tokenReserveUsd <= 0 ? "insufficient_data" : "reconciled";
+    : tokenReserveUsd === null || tokenReserveUsd <= 0 ? "insufficient_data" : "provider_totals_match_unverified";
   const identityUnknown = pools.filter((p)=>p.mintMatch==="unknown").length;
   const identityMismatch = pools.filter((p)=>p.mintMatch==="mismatch").length;
   const limitations = [
@@ -137,7 +137,8 @@ export function comparePools(pools: PoolData[], tokenReserveUsd: number | null =
     stalePoolCount ? `${stalePoolCount} identity-verified pool(s) had reserve timestamps older than 24 hours; excluded from freshness-verified aggregation.` : null,
     unknownFreshnessPoolCount ? `${unknownFreshnessPoolCount} identity-verified pool(s) had no provider reserve-update timestamp; included only in raw positive provider-value totals, not freshness-verified totals.` : null,
     !freshnessVerified.length ? "Freshness-verified pool reserve total is unavailable because no positive identity-matched pool record has a verified fresh reserve timestamp." : null,
-    "Independent reserve validation against on-chain pool token-account balances was not performed; independently validated reserve total is unavailable.",
+    "Independent reserve validation against on-chain pool token-account balances was not performed; independently validated reserve total is unavailable. Even when fresh provider totals match the token-level reserve, the result is provider_totals_match_unverified, not independently validated liquidity.",
+    "Quote-asset balances, quote-asset USD valuation inputs and pool token-account balances were not independently queried in this assessment; provider-reported USD reserve values must not be presented as independently verified liquidity.",
     discrepancy !== null && discrepancy >= 20 ? `Raw positive identity-matched provider reserve sum differs from token-level reported reserve by ${discrepancy.toFixed(1)}%; freshness is accounted for separately and neither value is independently validated.` : null,
     reserveToMarketCap !== null && reserveToMarketCap > 5 ? `Token-level reported reserves are ${(reserveToMarketCap*100).toFixed(1)}% of reported market capitalisation (greater than 5×). Treat this as a source anomaly pending independent validation.` : null,
     pools.some((p) => p.duplicateAddress) ? `${pools.filter((p)=>p.duplicateAddress).length} duplicate pool-address group(s) were detected and excluded.` : null,

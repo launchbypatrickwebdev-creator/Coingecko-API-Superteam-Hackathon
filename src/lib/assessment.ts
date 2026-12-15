@@ -20,6 +20,12 @@ export function buildAssessment(
   const evidence: EvidenceItem[] = [];
   const limitations: string[] = [];
   let points = 0;
+  const riskScoreBreakdown: Array<{ indicator: string; points: number; detail: string; source: string }> = [];
+  const addRiskPoints = (indicator: string, value: number, detail: string, source: string) => {
+    if (value <= 0) return;
+    points += value;
+    riskScoreBreakdown.push({ indicator, points: value, detail, source });
+  };
   const add = (
     category: EvidenceItem["category"], title: string, detail: string, severity: Severity,
     endpoint: string, value?: unknown, interpretation?: string, itemLimitations?: string[],
@@ -52,7 +58,7 @@ export function buildAssessment(
   if (market.priceChange24hPct !== null) {
     count(true);
     const abs = Math.abs(market.priceChange24hPct);
-    if (abs > policy.maxPriceChange24hPct) points += 12;
+    if (abs > policy.maxPriceChange24hPct) addRiskPoints("Extreme 24-hour price movement",12,`Absolute move ${abs.toFixed(2)}% exceeded the configured ${policy.maxPriceChange24hPct}% threshold.`,"CoinGecko market data + assessment policy");
     add("market", "24-hour price movement", `${market.priceChange24hPct >= 0 ? "+" : ""}${market.priceChange24hPct.toFixed(2)}%.`,
       abs > policy.maxPriceChange24hPct ? "medium" : "info", market.successfulEndpoints[0] ?? "CoinGecko token lookup",
       market.priceChange24hPct, "Large movement is a volatility signal, not proof of manipulation.");
@@ -67,31 +73,31 @@ export function buildAssessment(
       market.successfulEndpoints.find((x) => x.endsWith("/pools")) ?? "CoinGecko embedded top pools",
       market.poolComparison, "Only returned provider records are included. Shares use raw positive identity-matched provider USD values; they do not establish freshness, on-chain token-account balances, USD conversion accuracy or executable depth.");
     if (poolReserveReconciled && market.poolComparison?.largestPoolSharePct !== null && market.poolComparison?.largestPoolSharePct !== undefined
-      && market.poolComparison.largestPoolSharePct > policy.maxSinglePoolSharePercent) points += 12;
+      && market.poolComparison.largestPoolSharePct > policy.maxSinglePoolSharePercent) addRiskPoints("Single-pool concentration",12,`Largest freshness-verified pool share ${market.poolComparison.largestPoolSharePct.toFixed(1)}% exceeded ${policy.maxSinglePoolSharePercent}%.`,"Freshness-qualified CoinGecko pool sample");
   } else limitations.push("No indexed pool records were returned; venue concentration cannot be assessed.");
 
   if (ind.liquidityToMarketCap !== null) {
-    if (ind.liquidityToMarketCap < policy.minLiquidityToMarketCapRatio) points += 20;
+    if (ind.liquidityToMarketCap < policy.minLiquidityToMarketCapRatio) addRiskPoints("Low reserves relative to market cap",20,`Reported reserve/market-cap ratio ${(ind.liquidityToMarketCap*100).toFixed(3)}% was below ${(policy.minLiquidityToMarketCapRatio*100).toFixed(3)}%.`,"CoinGecko market and pool data");
     add("liquidity", "Liquidity relative to market capitalisation", `${(ind.liquidityToMarketCap * 100).toFixed(3)}% of reported market capitalisation.`,
       ind.liquidityToMarketCap < policy.minLiquidityToMarketCapRatio ? "medium" : "info", "derived: CoinGecko market + pool data",
       ind.liquidityToMarketCap, "Contextual ratio only; it is not a direct measure of slippage or exit depth.");
   }
   if (ind.volumeToLiquidity !== null) {
-    if (ind.volumeToLiquidity > policy.maxVolumeToLiquidityRatio) points += 15;
+    if (ind.volumeToLiquidity > policy.maxVolumeToLiquidityRatio) addRiskPoints("High turnover relative to reported reserves",15,`24-hour volume/reserve ratio ${ind.volumeToLiquidity.toFixed(2)}× exceeded ${policy.maxVolumeToLiquidityRatio}×.`,"CoinGecko market and pool data");
     add("liquidity", "Volume-to-reserve turnover", `${ind.volumeToLiquidity.toFixed(2)}× reported reserves in 24 hours.`,
       ind.volumeToLiquidity > policy.maxVolumeToLiquidityRatio ? "medium" : "info", "derived: CoinGecko market + pool data",
       ind.volumeToLiquidity, "High turnover may merit investigation; it does not establish wash trading.");
   }
   if (ind.fdvToMarketCap !== null) {
-    if (ind.fdvToMarketCap >= 5) points += 10;
+    if (ind.fdvToMarketCap >= 5) addRiskPoints("FDV / market-cap gap",10,`FDV / market cap was ${ind.fdvToMarketCap.toFixed(2)}×.`,"CoinGecko market data");
     add("market", "FDV / market-cap ratio", `${ind.fdvToMarketCap.toFixed(2)}×.`,
       ind.fdvToMarketCap >= 5 ? "medium" : "info", "derived: CoinGecko market data", ind.fdvToMarketCap,
       "A large gap can indicate dilution exposure; actual vesting, unlock schedules and issuance are not established here.");
   }
   if (ind.historical) {
     count(ind.historical.observations >= 3);
-    if ((ind.historical.dailyReturnVolatilityPct ?? 0) >= 15) points += 10;
-    if ((ind.historical.latestVolumeVsMedian ?? 0) >= 4) points += 8;
+    if ((ind.historical.dailyReturnVolatilityPct ?? 0) >= 15) addRiskPoints("Historical return volatility",10,`Daily return volatility was ${ind.historical.dailyReturnVolatilityPct!.toFixed(2)}%.`,"CoinGecko OHLCV sample");
+    if ((ind.historical.latestVolumeVsMedian ?? 0) >= 4) addRiskPoints("Unusual latest volume",8,`Latest/median daily volume was ${ind.historical.latestVolumeVsMedian!.toFixed(2)}×.`,"CoinGecko OHLCV sample");
     add("history", "Historical OHLCV analysis",
       `${ind.historical.observations} daily observations (${ind.historical.returnObservations} returns); period move ${ind.historical.periodChangePct?.toFixed(2) ?? "—"}%; daily return volatility ${ind.historical.dailyReturnVolatilityPct === null ? `Insufficient observations (${ind.historical.returnObservations}; ${ind.historical.minimumReturnObservations} required)` : `${ind.historical.dailyReturnVolatilityPct.toFixed(2)}%`}; max drawdown ${ind.historical.maxDrawdownPct?.toFixed(2) ?? "—"}%; latest/median volume ${ind.historical.latestVolumeVsMedian?.toFixed(2) ?? "—"}×.` ,
       (ind.historical.dailyReturnVolatilityPct ?? 0) >= 15 || (ind.historical.latestVolumeVsMedian ?? 0) >= 4 ? "medium" : "info",
@@ -103,7 +109,7 @@ export function buildAssessment(
     count(true);
     const pct = market.holderData.top10Percent;
     const metricLabel = market.holderData.top10MetricType === "wallet_owner" ? "wallet owners" : "provider-reported holder rows";
-    if (pct > policy.maxTop10HolderPercent) points += 20;
+    if (pct > policy.maxTop10HolderPercent) addRiskPoints("Top-holder concentration",20,`Top-10 ${metricLabel} share ${pct.toFixed(2)}% exceeded ${policy.maxTop10HolderPercent}%.`,"Provider holder sample; metric type shown separately");
     add("holders", "Top-holder concentration", `Top 10 ${metricLabel} represent ${pct.toFixed(2)}% of reported supply.`,
       pct > policy.maxTop10HolderPercent ? "high" : "info",
       market.holderData.source || market.successfulEndpoints.find((x) => x.includes("/top_holders")) || "Provider holder data",
@@ -112,7 +118,7 @@ export function buildAssessment(
   } else limitations.push("Top-holder concentration was unavailable; no concentration conclusion can be made.");
 
   if (market.holderTrend) {
-    if (market.holderTrend.changePct !== null && market.holderTrend.changePct < -10) points += 5;
+    if (market.holderTrend.changePct !== null && market.holderTrend.changePct < -10) addRiskPoints("Declining holder-count trend",5,`Holder-count change was ${market.holderTrend.changePct.toFixed(2)}%.`,"CoinGecko historical holder observations");
     add("holders", "Historical holder-count trend",
       `${market.holderTrend.observations} observations; count changed from ${market.holderTrend.firstCount ?? "—"} to ${market.holderTrend.latestCount ?? "—"} (${market.holderTrend.changePct?.toFixed(2) ?? "—"}%).`,
       market.holderTrend.changePct !== null && market.holderTrend.changePct < -10 ? "medium" : "info",
@@ -134,8 +140,8 @@ export function buildAssessment(
   if (market.tradeAnalysis) {
     count(market.tradeAnalysis.sampleSize > 0);
     const trade = market.tradeAnalysis;
-    if ((trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent) points += 15;
-    if (trade.flaggedAnomalousCount > 0) points += Math.min(10, trade.flaggedAnomalousCount * 2);
+    if ((trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent) addRiskPoints("Wallet-candidate sampled trading-volume concentration",15,`Largest wallet-candidate share of sampled USD trade volume was ${trade.identifiedWalletTopSharePct!.toFixed(1)}%, above ${policy.maxTopSenderVolumeSharePercent}%. This is not holdings concentration.`,"Bounded sampled trade feed");
+    if (trade.flaggedAnomalousCount > 0) addRiskPoints("Provider-flagged anomalous trades",Math.min(10, trade.flaggedAnomalousCount * 2),`${trade.flaggedAnomalousCount} sampled trades were provider-flagged.`,"CoinGecko trade sample");
     add("trades", "Recent trade-pattern sample",
       `${trade.sampleSize} trades sampled across ${trade.poolCount ?? 1} pools; ${trade.buyCount} buys, ${trade.sellCount} sells, ${trade.uniqueSenders} identifiable senders; ${trade.flaggedAnomalousCount} provider-flagged anomalous trades; ${trade.largeTradeCount ?? 0} trades at least 5× the sample median; median trade ${trade.medianTradeUsd === null ? "—" : money(trade.medianTradeUsd)}; largest sender volume share ${trade.topSenderVolumeSharePct?.toFixed(1) ?? "—"}%.`,
       (trade.identifiedWalletTopSharePct ?? 0) > policy.maxTopSenderVolumeSharePercent || trade.flaggedAnomalousCount > 0 ? "medium" : "info",
@@ -146,8 +152,8 @@ export function buildAssessment(
   if (marketGraph) {
     const repeatedSignal = marketGraph.repeatedAddressPairs >= 3;
     const clusterSignal = marketGraph.timingClusters.length >= 3;
-    if (repeatedSignal) points += Math.min(10, marketGraph.repeatedAddressPairs * 2);
-    if (clusterSignal) points += 5;
+    if (repeatedSignal) addRiskPoints("Repeated address-pair observations",Math.min(10, marketGraph.repeatedAddressPairs * 2),`${marketGraph.repeatedAddressPairs} repeated address pairs in the bounded sample.`,"Derived sampled market-integrity graph");
+    if (clusterSignal) addRiskPoints("Five-minute activity clusters",5,`${marketGraph.timingClusters.length} timing clusters in the bounded sample.`,"Derived sampled market-integrity graph");
     add("trades", "Sample-bounded market integrity graph",
       `${marketGraph.senderAddressCount} sender addresses and ${marketGraph.poolCount} pools represented; ${marketGraph.repeatedAddressPairs} repeated address pairs; ${marketGraph.sendersAcrossMultiplePools} senders across multiple pools; ${marketGraph.timingClusters.length} five-minute activity clusters.`,
       repeatedSignal || clusterSignal ? "medium" : "info", "derived: sampled sender-address/trade/pool graph", marketGraph,
@@ -157,7 +163,7 @@ export function buildAssessment(
 
   if (market.categoryComparison) {
     const relative = market.categoryComparison.relative24hPerformancePct;
-    if (relative !== null && Math.abs(relative) >= 20) points += 8;
+    if (relative !== null && Math.abs(relative) >= 20) addRiskPoints("Category-relative performance outlier",8,`Relative performance was ${relative.toFixed(2)} percentage points.`,"CoinGecko category benchmark");
     add("market", "Category-relative price performance",
       `${market.categoryComparison.token24hChangePct?.toFixed(2) ?? "—"}% token move versus ${market.categoryComparison.category} peer median ${market.categoryComparison.median24hChangePct?.toFixed(2) ?? "—"}%; relative difference ${relative?.toFixed(2) ?? "—"} percentage points.`,
       relative !== null && Math.abs(relative) >= 20 ? "medium" : "info",
@@ -249,9 +255,17 @@ export function buildAssessment(
   if (!market.topPools.length) limitations.push("No indexed pool records were returned.");
   if (solana.tokenProgram === "Token-2022" && solana.extensions.length === 0) limitations.push("Token-2022 mint was verified but no extension types were decoded.");
 
-  const riskScore = Math.min(100, points + (policyViolations.length ? Math.min(25, policyViolations.length * 8) : 0));
+  const policyContribution = policyViolations.length ? Math.min(45, policyViolations.length * 15) : 0;
+  const policyFloor = policyViolations.length ? Math.max(policyContribution, 55 - points) : 0;
+  if (policyViolations.length) riskScoreBreakdown.push({
+    indicator: "Configured high-severity policy trigger",
+    points: policyFloor,
+    detail: `${policyViolations.length} configured policy condition(s) triggered. Policy-triggered assessments are surfaced as high severity even when the base indicator total is lower.`,
+    source: "Jasnyx assessment policy",
+  });
+  const riskScore = Math.min(100, points + policyFloor);
   const indicatorScore = enough ? riskScore : null;
-  const riskLevel: Assessment["riskLevel"] = !enough ? "unknown" : riskScore >= 55 ? "high" : riskScore >= 35 ? "elevated" : riskScore >= 15 ? "moderate" : "low";
+  const riskLevel: Assessment["riskLevel"] = !enough ? "unknown" : policyViolations.length ? "high" : riskScore >= 55 ? "high" : riskScore >= 35 ? "elevated" : riskScore >= 15 ? "moderate" : "low";
   const recommendation: Assessment["recommendation"] = !enough ? "INSUFFICIENT DATA"
     : riskScore >= 55 ? "HIGH RISK SIGNALS"
     : policyViolations.length || limitations.length || riskScore >= 20 ? "REQUEST MORE EVIDENCE"
@@ -296,6 +310,7 @@ export function buildAssessment(
     status: limitations.length ? "partial" : "complete", recommendation, riskLevel,
     indicatorScore, confidence, summary, limitations: [...new Set(limitations)],
     market, solana, evidence: validateEvidence(evidence), policy, researchPlan, agentTrace, policyViolations,
+    riskScoreBreakdown: riskScoreBreakdown.map(item => ({ ...item, points: Math.round(item.points) })),
     dataQuality: { marketEvidenceCount: quantitative, sourcesSucceeded, sourcesFailed, coverage, capabilities: capabilityMap },
     nextEvidenceNeeded: [
       ...market.unavailableEndpoints.map(x => `${x.endpoint}: ${x.reason}`),

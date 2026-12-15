@@ -178,6 +178,9 @@ function extractPnl(raw: any, responseStatus: "provider_response" | "unavailable
   return {
     realizedUsd: realised, unrealizedUsd: unrealised, realizedRaw, unrealizedRaw,
     source: "CoinGecko wallet PnL" as const, responseStatus,
+    dataStatus: responseStatus === "unavailable" ? "request_failed" as const
+      : realised !== null || unrealised !== null ? "usable_values_returned" as const
+      : "response_missing_required_fields" as const,
     raw: raw?.data ?? raw ?? null,
   };
 }
@@ -466,10 +469,10 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   const newestObservedActivityAt = [activityTimes.at(-1) ?? null, rpcNewest].filter(Boolean).sort((a, b) => Date.parse(b!) - Date.parse(a!))[0] ?? null;
 
   const endpointChecks: WalletEndpointCheck[] = [
-    { endpoint: "CoinGecko wallet balances", status: balancePayload ? "available" : "unavailable", rows: rawHoldings.length, ...(balancePayload ? { pagesFetched: balancePayload.pagesFetched, sampleCapReached: balancePayload.sampleCapReached } : { reason: balancesResult.status === "rejected" ? errorMessage(balancesResult.reason) : "Wallet balance response was empty." }) },
-    { endpoint: "CoinGecko wallet trades", status: tradesAvailable ? "available" : "unavailable", rows: tradeRows.length, pagesFetched: tradeSample.pagesFetched, sampleCapReached: tradeSample.sampleCapReached, ...(!tradesAvailable ? { reason: errorMessage((tradesResult as PromiseRejectedResult).reason) } : {}) },
-    { endpoint: "CoinGecko wallet transfers", status: transfersAvailable ? "available" : "unavailable", rows: transferRows.length, pagesFetched: transferSample.pagesFetched, sampleCapReached: transferSample.sampleCapReached, ...(!transfersAvailable ? { reason: errorMessage((transfersResult as PromiseRejectedResult).reason) } : {}) },
-    { endpoint: "CoinGecko wallet PnL", status: pnlAvailable ? "available" : "unavailable", ...(!pnlAvailable ? { reason: errorMessage((pnlResult as PromiseRejectedResult).reason) } : {}) },
+    { endpoint: "CoinGecko wallet balances", status: balancePayload ? "available" : "unavailable", dataStatus: !balancePayload ? "request_failed" : rawHoldings.length ? "records_returned" : "request_succeeded_no_records", rows: rawHoldings.length, ...(balancePayload ? { pagesFetched: balancePayload.pagesFetched, sampleCapReached: balancePayload.sampleCapReached } : { reason: balancesResult.status === "rejected" ? errorMessage(balancesResult.reason) : "Wallet balance response was empty." }) },
+    { endpoint: "CoinGecko wallet trades", status: tradesAvailable ? "available" : "unavailable", dataStatus: !tradesAvailable ? "request_failed" : tradeRows.length ? "records_returned" : "request_succeeded_no_records", rows: tradeRows.length, pagesFetched: tradeSample.pagesFetched, sampleCapReached: tradeSample.sampleCapReached, ...(!tradesAvailable ? { reason: errorMessage((tradesResult as PromiseRejectedResult).reason) } : {}) },
+    { endpoint: "CoinGecko wallet transfers", status: transfersAvailable ? "available" : "unavailable", dataStatus: !transfersAvailable ? "request_failed" : transferRows.length ? "records_returned" : "request_succeeded_no_records", rows: transferRows.length, pagesFetched: transferSample.pagesFetched, sampleCapReached: transferSample.sampleCapReached, ...(!transfersAvailable ? { reason: errorMessage((transfersResult as PromiseRejectedResult).reason) } : {}) },
+    { endpoint: "CoinGecko wallet PnL", status: pnlAvailable ? "available" : "unavailable", dataStatus: pnl.dataStatus === "usable_values_returned" ? "records_returned" : pnl.dataStatus === "response_missing_required_fields" ? "required_fields_missing" : "request_failed", rows: pnlAvailable ? (pnl.realizedUsd !== null || pnl.unrealizedUsd !== null ? 1 : 0) : undefined, ...(!pnlAvailable ? { reason: errorMessage((pnlResult as PromiseRejectedResult).reason) } : {}) },
   ];
   if (network.family === "solana") endpointChecks.push({
     endpoint: "Solana RPC account and signature history", status: rpcStatus === "unavailable" ? "unavailable" : "available",
@@ -489,8 +492,10 @@ async function investigateWalletFromCoinGecko(addressInput: string, networkId: s
   if (!balanceAvailable) limitations.push("Portfolio value and concentration could not be calculated because the CoinGecko balances endpoint was unavailable.");
   if (!pnlAvailable) limitations.push("Realized and unrealized PnL are unavailable for this wallet/network/key combination.");
   else if (pnl.realizedUsd === null && pnl.unrealizedUsd === null) limitations.push("The PnL endpoint responded, but it did not return usable realized or unrealized USD values; these are displayed as unavailable, not zero.");
-  if (!tradesAvailable) limitations.push("Trade behaviour cannot be fully assessed because the wallet trades endpoint was unavailable.");
-  if (!transfersAvailable) limitations.push("Transfer relationships cannot be fully assessed because the wallet transfers endpoint was unavailable.");
+  if (!tradesAvailable) limitations.push("Trade behaviour cannot be fully assessed because the wallet trades endpoint request failed.");
+  else if (tradeRows.length === 0) limitations.push("The wallet trades request succeeded but returned no usable trade rows in the provider-indexed sample; this is not proof of zero lifetime trading activity.");
+  if (!transfersAvailable) limitations.push("Transfer relationships cannot be fully assessed because the wallet transfers endpoint request failed.");
+  else if (transferRows.length === 0) limitations.push("The wallet transfers request succeeded but returned no usable transfer rows in the provider-indexed sample; this is not proof of zero lifetime transfers.");
   if (tradeSample.sampleCapReached || transferSample.sampleCapReached || Boolean(balancePayload?.sampleCapReached)) limitations.push("At least one wallet endpoint reached its three-page cap; the returned holdings/activity sample is not exhaustive.");
 
   const successfulEndpoints = endpointChecks.filter(x => x.status === "available").length;
@@ -1133,7 +1138,7 @@ async function investigateSolanaWallet(address: string, network: (typeof WALLET_
       repeatedTradeTokens: 0, topTradedTokens: [],
       tradeNotionalMedianUsd: null, largestTradeUsd: null, tradesPerObservedDay: null,
       anomalousTradeCount: 0, oldestObservedActivityAt: rpcOldest, newestObservedActivityAt: rpcNewest,
-      pnl: { realizedUsd: null, unrealizedUsd: null, realizedRaw: null, unrealizedRaw: null, source: "CoinGecko wallet PnL", responseStatus: "unavailable", raw: null }, feed,
+      pnl: { realizedUsd: null, unrealizedUsd: null, realizedRaw: null, unrealizedRaw: null, source: "CoinGecko wallet PnL", responseStatus: "unavailable", dataStatus: "request_failed", raw: null }, feed,
     },
     counterparties, relationshipGraph: { nodes, edges: edges.slice(0,200), sampleOnly: true },
     riskIndicators, endpointChecks,

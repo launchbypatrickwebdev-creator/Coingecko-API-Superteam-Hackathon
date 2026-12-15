@@ -26,6 +26,12 @@ function saveReport(result: AdditionalChainInvestigation) {
   URL.revokeObjectURL(url);
 }
 function short(value: string) { return value.length > 26 ? `${value.slice(0, 12)}…${value.slice(-9)}` : value; }
+const GOLDRUSH_NETWORKS = [
+  { id: "eth", label: "Ethereum" }, { id: "base", label: "Base" }, { id: "bsc", label: "BNB Chain" },
+  { id: "polygon_pos", label: "Polygon" }, { id: "arbitrum", label: "Arbitrum" },
+  { id: "optimism", label: "Optimism" }, { id: "avax", label: "Avalanche" },
+] as const;
+type GoldRushResult = { status: string; source: string; chain: string; records: any[]; returned: number; currentPage: number | null; nextCursor: string | null; resumable: boolean; coverage: string; limitations?: string[] };
 
 export default function BlockchainIntelligence() {
   const [network, setNetwork] = useState<AdditionalNetworkId>("bitcoin");
@@ -33,7 +39,27 @@ export default function BlockchainIntelligence() {
   const [result, setResult] = useState<AdditionalChainInvestigation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [goldRushNetwork, setGoldRushNetwork] = useState<(typeof GOLDRUSH_NETWORKS)[number]["id"]>("base");
+  const [goldRushAddress, setGoldRushAddress] = useState("");
+  const [goldRushResult, setGoldRushResult] = useState<GoldRushResult | null>(null);
+  const [goldRushLoading, setGoldRushLoading] = useState(false);
+  const [goldRushError, setGoldRushError] = useState("");
   const selected = NETWORKS.find(item => item.id === network)!;
+
+  async function testGoldRush(cursor?: string) {
+    setGoldRushLoading(true); setGoldRushError("");
+    try {
+      const response = await fetch("/api/advanced-intelligence", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "history", network: goldRushNetwork, address: goldRushAddress.trim(), limit: 100, ...(cursor ? { cursor } : {}) }),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "GoldRush history request failed.");
+      setGoldRushResult(payload.result as GoldRushResult);
+    } catch (cause) {
+      setGoldRushError(cause instanceof Error ? cause.message : "GoldRush history request failed.");
+    } finally { setGoldRushLoading(false); }
+  }
 
   async function investigate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -111,5 +137,23 @@ export default function BlockchainIntelligence() {
         {result.network === "near" && <p className="muted-copy">Powered by <a href="https://nearblocks.io/" target="_blank" rel="noreferrer">NearBlocks.io APIs</a>.</p>}
       </section>
     </>}
+    <section className="wallet-search-card" style={{marginTop:24}}>
+      <div className="wallet-search-title"><div className="section-icon"><Search size={18}/></div><div><h3>GoldRush EVM history verification</h3><p>Live Transactions V3 request using the configured GoldRush API key. This tests indexed address history only, not token security assessment.</p></div></div>
+      <form className="wallet-search-form" onSubmit={event=>{event.preventDefault();void testGoldRush();}}>
+        <label>GoldRush network<select value={goldRushNetwork} onChange={event=>{setGoldRushNetwork(event.target.value as typeof goldRushNetwork);setGoldRushResult(null);}}>{GOLDRUSH_NETWORKS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        <label className="wallet-address-field">Public EVM address<input value={goldRushAddress} onChange={event=>setGoldRushAddress(event.target.value)} placeholder="0x… (40 hexadecimal characters)" autoComplete="off" spellCheck={false}/></label>
+        <button type="submit" disabled={goldRushLoading||!goldRushAddress.trim()}>{goldRushLoading?<><LoaderCircle className="spin" size={16}/> Testing GoldRush</>:<><Search size={16}/> Test EVM history</>}</button>
+      </form>
+      {goldRushError&&<div className="error-banner"><ShieldAlert size={16}/><span>{goldRushError}</span></div>}
+      {goldRushResult&&<div className="data-card" style={{marginTop:14}}>
+        <div className="card-heading"><div><h3>{goldRushResult.source}</h3><p>{goldRushResult.chain} · page {goldRushResult.currentPage??"latest"} · {goldRushResult.coverage}</p></div><span className="source-tag">{goldRushResult.status.toUpperCase()}</span></div>
+        <div className="data-row"><span>Transactions returned</span><b>{goldRushResult.returned}</b></div>
+        <div className="data-row"><span>Older page available</span><b>{goldRushResult.resumable?"Yes":"No / provider cursor exhausted"}</b></div>
+        {goldRushResult.records.slice(0,10).map((tx,index)=><div className="data-row" key={tx.tx_hash??tx.txHash??`${tx.block_height}-${index}`}><span><b>{short(String(tx.tx_hash??tx.txHash??tx.hash??"Transaction ID unavailable"))}</b><small>{tx.block_height??tx.block_height??"Block unavailable"} · {tx.block_signed_at??tx.timestamp??"Timestamp unavailable"}</small></span><b>{tx.successful===false?"Failed":tx.successful===true?"Successful":"Status unknown"}</b></div>)}
+        {goldRushResult.resumable&&goldRushResult.nextCursor&&<button className="wallet-open-asset" type="button" disabled={goldRushLoading} onClick={()=>void testGoldRush(goldRushResult.nextCursor!)}>Load older GoldRush page</button>}
+        {(goldRushResult.limitations??[]).map((item,index)=><p className="muted-copy" key={index}>{item}</p>)}
+        <p className="muted-copy">A successful response proves that this request returned provider-indexed transaction-history data for the selected address and chain. It does not establish complete lifetime indexing, EVM contract security, token risk coverage or wallet ownership.</p>
+      </div>}
+    </section>
   </section>;
 }

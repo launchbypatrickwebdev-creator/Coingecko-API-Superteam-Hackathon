@@ -236,6 +236,7 @@ export default function Home() {
               </section>
 
               <div className="disclaimer"><CircleAlert size={15}/><span>This is an initial rules-based research assessment, not an audit, investment recommendation, safety certification or guarantee. A lower risk signal does not mean an asset is safe.</span></div>
+              {(assessment.riskScoreBreakdown ?? []).length > 0 && <section className="data-card" style={{marginTop:12}}><div className="card-heading"><div><h3>Explainable risk-score breakdown</h3><p>Points are additive indicators from the bounded evidence sample; policy triggers are shown separately and force high severity.</p></div><span className="source-tag">{assessment.indicatorScore ?? "—"} / 100</span></div>{(assessment.riskScoreBreakdown ?? []).map((item,index)=><div className="data-row" key={`${item.indicator}-${index}`}><span><b>{item.indicator}</b><small>{item.detail} · Source: {item.source}</small></span><b>+{item.points}</b></div>)}<p className="muted-copy">Trading-volume share is not token-holding concentration. Missing or unverified reserve and holder evidence is not converted into a positive score.</p></section>}
 
               <div className="tabs"><button className={activeTab === "overview" ? "selected" : ""} onClick={() => setActiveTab("overview")}>Overview</button><button className={activeTab === "evidence" ? "selected" : ""} onClick={() => setActiveTab("evidence")}>Evidence <span>{assessment.evidence.length}</span></button></div>
 

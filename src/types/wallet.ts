@@ -49,6 +49,7 @@ export interface WalletGraph {
 export interface WalletEndpointCheck {
   endpoint: string;
   status: "available" | "unavailable";
+  dataStatus?: "records_returned" | "request_succeeded_no_records" | "required_fields_missing" | "request_failed";
   rows?: number;
   pagesFetched?: number;
   sampleCapReached?: boolean;
@@ -119,7 +120,7 @@ export interface WalletInvestigation {
     anomalousTradeCount: number;
     oldestObservedActivityAt: string | null;
     newestObservedActivityAt: string | null;
-    pnl: { realizedUsd: number | null; unrealizedUsd: number | null; realizedRaw: unknown; unrealizedRaw: unknown; source: "CoinGecko wallet PnL"; responseStatus: "provider_response" | "unavailable"; raw: unknown | null };
+    pnl: { realizedUsd: number | null; unrealizedUsd: number | null; realizedRaw: unknown; unrealizedRaw: unknown; source: "CoinGecko wallet PnL"; responseStatus: "provider_response" | "unavailable"; dataStatus: "usable_values_returned" | "response_missing_required_fields" | "request_failed"; raw: unknown | null };
     feed: WalletActivityItem[];
   };
   counterparties: WalletCounterparty[];

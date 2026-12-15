@@ -82,7 +82,7 @@ export interface PoolComparison {
   verifiedPoolCount?: number; identityVerifiedPoolCount?: number; reserveUsablePoolCount?: number; unverifiedPoolCount?: number; identityUnknownPoolCount?: number; mismatchedPoolCount?: number; duplicatePoolCount?: number;
   stalePoolCount?: number; unknownFreshnessPoolCount?: number;
   reserveDiscrepancyPct?: number | null;
-  reconciliationStatus?: "reconciled" | "material_discrepancy" | "unverified_pool_identity" | "extreme_reserve_to_market_cap" | "stale_pool_data" | "insufficient_data";
+  reconciliationStatus?: "reconciled" | "provider_totals_match_unverified" | "material_discrepancy" | "unverified_pool_identity" | "extreme_reserve_to_market_cap" | "stale_pool_data" | "insufficient_data";
   limitations?: string[];
 }
 export interface CategoryComparison { category: string; peerCount: number; median24hChangePct: number | null; token24hChangePct: number | null; relative24hPerformancePct: number | null; }
@@ -165,6 +165,7 @@ export interface Assessment {
   confidence: "low" | "medium" | "high"; summary: string; limitations: string[]; market: MarketData | null;
   solana: SolanaData; evidence: EvidenceItem[]; policy: AssessmentPolicy; researchPlan: string[];
   agentTrace: ResearchStep[]; policyViolations: string[];
+  riskScoreBreakdown?: Array<{ indicator: string; points: number; detail: string; source: string }>;
   dataQuality: {
     marketEvidenceCount: number; sourcesSucceeded: string[]; sourcesFailed: string[]; coverage: number;
     capabilities?: Record<string, { status: "completed" | "partial" | "unavailable" | "not_applicable"; detail: string }>;
