@@ -9,14 +9,14 @@ const timeout = 15_000;
 const asText = (v: unknown): string | null => typeof v === "string" && v.trim() ? v.trim() : null;
 const asNum = (v: unknown): number | null => v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null;
 
-const EVM: Record<string, { env: string; label: string; chainId: string }> = {
-  eth: { env: "ETHEREUM_RPC_URL", label: "Ethereum", chainId: "1" },
-  base: { env: "BASE_RPC_URL", label: "Base", chainId: "8453" },
-  bsc: { env: "BSC_RPC_URL", label: "BNB Chain", chainId: "56" },
-  polygon_pos: { env: "POLYGON_RPC_URL", label: "Polygon", chainId: "137" },
-  arbitrum: { env: "ARBITRUM_RPC_URL", label: "Arbitrum", chainId: "42161" },
-  optimism: { env: "OPTIMISM_RPC_URL", label: "Optimism", chainId: "10" },
-  avax: { env: "AVALANCHE_CCHAIN_RPC_URL", label: "Avalanche", chainId: "43114" },
+const EVM: Record<string, { env: string; label: string; chainId: string; goldrush: string }> = {
+  eth: { env: "ETHEREUM_RPC_URL", label: "Ethereum", chainId: "1", goldrush: "eth-mainnet" },
+  base: { env: "BASE_RPC_URL", label: "Base", chainId: "8453", goldrush: "base-mainnet" },
+  bsc: { env: "BSC_RPC_URL", label: "BNB Chain", chainId: "56", goldrush: "bsc-mainnet" },
+  polygon_pos: { env: "POLYGON_RPC_URL", label: "Polygon", chainId: "137", goldrush: "matic-mainnet" },
+  arbitrum: { env: "ARBITRUM_RPC_URL", label: "Arbitrum", chainId: "42161", goldrush: "arbitrum-mainnet" },
+  optimism: { env: "OPTIMISM_RPC_URL", label: "Optimism", chainId: "10", goldrush: "optimism-mainnet" },
+  avax: { env: "AVALANCHE_CCHAIN_RPC_URL", label: "Avalanche", chainId: "43114", goldrush: "avalanche-mainnet" },
 };
 async function rpc(url: string, method: string, params: unknown[]) {
   const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: "jasnyx-advanced", method, params }), cache: "no-store", signal: AbortSignal.timeout(timeout) });
@@ -41,25 +41,49 @@ export async function indexWalletHistory(network: string, address: string, limit
   }
   const cfg = EVM[network];
   if (cfg) {
-    const url = process.env[cfg.env]?.trim();
-    if (!url) throw new Error(`${cfg.env} is not configured.`);
-    const historyUrl = process.env[`${cfg.env.replace("_RPC_URL", "_HISTORY_API_URL")}`]?.trim();
-    if (!historyUrl) return {
-      network, address, status: "unavailable" as const, source: "JSON-RPC",
-      records: [], returned: 0, resumable: false,
-      coverage: "The configured EVM JSON-RPC endpoint can read state and blocks but does not provide indexed address transaction history.",
-      requiredConfiguration: `${cfg.env.replace("_RPC_URL", "_HISTORY_API_URL")}`,
-      limitations: ["A block explorer/indexer API or self-hosted indexer is required for address history. Scanning all blocks is not a safe substitute."],
+    const apiKey = process.env.GOLDRUSH_API_KEY?.trim();
+    if (!apiKey) throw new Error("GOLDRUSH_API_KEY is not configured.");
+    if (!/^0x[a-fA-F0-9]{40}$/.test(address)) throw new Error("Enter a valid EVM wallet address.");
+
+    // GoldRush returns up to 100 transactions per page. Its unpaged v3
+    // endpoint resolves to the newest page; explicit page numbers are 0-indexed.
+    const page = cursorInput === undefined || cursorInput === "" ? null : Number(cursorInput);
+    if (page !== null && (!Number.isSafeInteger(page) || page < 0)) throw new Error("GoldRush history cursor must be a non-negative page number.");
+    const path = page === null
+      ? `/${cfg.goldrush}/address/${address}/transactions_v3/`
+      : `/${cfg.goldrush}/address/${address}/transactions_v3/page/${page}/`;
+    const url = new URL(`https://api.covalenthq.com/v1${path}`);
+    url.searchParams.set("no-logs", "true");
+    const response = await fetch(url, {
+      headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeout),
+    });
+    const payload = await response.json().catch(() => ({})) as Json;
+    if (!response.ok || payload.error) {
+      const message = asText(payload.error_message) || asText(payload.error) || `GoldRush returned HTTP ${response.status}.`;
+      throw new Error(message);
+    }
+    const data = (payload.data && typeof payload.data === "object" ? payload.data : payload) as Json;
+    const records = Array.isArray(data.items) ? data.items : [];
+    const currentPage = asNum(data.current_page) ?? page;
+    const hasOlderPage = typeof data.links?.prev === "string" && data.links.prev.length > 0
+      ? true
+      : currentPage !== null && currentPage > 0;
+    const nextCursor = hasOlderPage && currentPage !== null ? String(currentPage - 1) : null;
+    return {
+      network, address, status: "partial" as const, source: "GoldRush Transactions V3",
+      chain: cfg.goldrush, records, returned: records.length, requested: 100,
+      currentPage, nextCursor, resumable: nextCursor !== null,
+      coverage: "One GoldRush indexed transaction-history page. The first request returns the newest page; continue with nextCursor to walk toward older pages. This is not a locally persisted lifetime index.",
+      providerUpdatedAt: data.updated_at ?? null,
+      chainTipHeight: data.chain_tip_height ?? null,
+      limitations: [
+        "GoldRush returns a maximum of 100 transactions per page; repeat requests using nextCursor to retrieve older pages.",
+        "History completeness and retention depend on GoldRush chain coverage. Results are provider-indexed transactions, not a locally maintained continuous index.",
+        "The no-logs option is used to reduce response size and provider credits; decoded log events are not included.",
+      ],
     };
-    const urlObj = new URL(historyUrl);
-    urlObj.searchParams.set("address", address);
-    urlObj.searchParams.set("limit", String(limit));
-    if (cursorInput) urlObj.searchParams.set("cursor", cursorInput);
-    const response = await fetch(urlObj, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(`History provider returned HTTP ${response.status}.`);
-    const records = Array.isArray(payload) ? payload : Array.isArray((payload as Json)?.items) ? (payload as Json).items : Array.isArray((payload as Json)?.data) ? (payload as Json).data : [];
-    return { network, address, status: "partial" as const, source: historyUrl, records, returned: records.length, resumable: Boolean((payload as Json)?.nextCursor), cursor: (payload as Json)?.nextCursor ?? null, coverage: "Provider page only; completeness depends on the configured indexer's pagination and retention.", limitations: ["The configured provider response is normalized only at the top level; provider-specific fields are preserved as returned."] };
   }
   return { network, address, status: "unsupported" as const, records: [], returned: 0, resumable: false, coverage: "No historical address indexer is configured for this network." };
 }
