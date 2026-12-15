@@ -6,7 +6,7 @@ import type { CounterpartyPassport } from "@/types";
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) return NextResponse.json(
     { error: "Request rate limit reached. Try again shortly." },
     { status: 429, headers: { "retry-after": String(gate.retryAfter) } },

@@ -13,7 +13,7 @@ const num = (value: unknown): number | null => {
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() ? value.trim() : null;
 
 export async function GET(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) return NextResponse.json({ error: "Request rate limit reached.", retryAfter: gate.retryAfter }, { status: 429 });
   const params = request.nextUrl.searchParams;
   const dexes = (params.get("dexes") || "").split(",").map(x => x.trim().toLowerCase()).filter(x => DEX_IDS.has(x));

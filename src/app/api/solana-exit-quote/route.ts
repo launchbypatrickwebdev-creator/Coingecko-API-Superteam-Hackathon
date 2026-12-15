@@ -16,7 +16,7 @@ function toRawUnits(value: string, decimals: number): string {
 }
 
 export async function POST(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) return NextResponse.json({ error: "Request rate limit reached." }, { status: 429 });
   try {
     const body = await request.json();

@@ -4,7 +4,7 @@ import { allowApiRequest } from "@/lib/request-guard";
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) return NextResponse.json({ error: "Request rate limit reached." }, { status: 429 });
   try {
     const url = new URL("https://api.jup.ag/tokens/v2/recent");

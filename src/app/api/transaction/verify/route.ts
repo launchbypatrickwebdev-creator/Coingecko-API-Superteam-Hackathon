@@ -42,7 +42,7 @@ function verifySignedAgreement(input:any,expected:{mint:string;recipient:string;
   }catch(error){const terms=input?.terms;return {status:"invalid",dealId:typeof terms?.dealId==="string"?terms.dealId:null,signer:typeof terms?.signerPublicKey==="string"?terms.signerPublicKey:null,signatureBase58:typeof input?.signature==="string"?input.signature:null,termsHash:terms&&typeof terms==="object"?createHash("sha256").update(stable(terms)).digest("hex"):null,termsMatched:false,reason:error instanceof Error?error.message:"Signed agreement verification failed."};}
 }
 export async function POST(request:NextRequest){
-  const gate=allowApiRequest(request);
+  const gate=await allowApiRequest(request);
   if(!gate.allowed)return NextResponse.json({error:"Request rate limit reached. Try again shortly."},{status:429,headers:{"retry-after":String(gate.retryAfter)}});
 
   try{

@@ -11,7 +11,7 @@ async function check(endpoint:string,fn:()=>Promise<unknown>){
   catch(error){return {endpoint,status:"failed",reason:error instanceof Error?error.message:"Request failed"};}
 }
 export async function POST(request:NextRequest){
-  const gate=allowApiRequest(request);
+  const gate=await allowApiRequest(request);
   if(!gate.allowed)return NextResponse.json({error:"Request rate limit reached. Try again shortly."},{status:429,headers:{"retry-after":String(gate.retryAfter)}});
 
   try{

@@ -35,7 +35,7 @@ export async function GET() {
 const ADDITIONAL_NETWORKS = new Set<AdditionalNetworkId>(["bitcoin", "xrpl", "tron", "ton", "sui", "aptos", "near", "cosmos"]);
 
 export async function POST(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) {
     return NextResponse.json(
       { error: "Request rate limit reached. Try again shortly." },

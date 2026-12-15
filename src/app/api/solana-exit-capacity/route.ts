@@ -5,6 +5,7 @@ import { getSolanaConnection } from "@/lib/solana/connection";
 import { allowApiRequest } from "@/lib/request-guard";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const SAMPLE_PCTS = [20, 40, 70, 100];
 function toRawUnits(value: string, decimals: number): string {
@@ -17,7 +18,7 @@ function toRawUnits(value: string, decimals: number): string {
 }
 
 export async function POST(request: NextRequest) {
-  const gate = allowApiRequest(request);
+  const gate = await allowApiRequest(request);
   if (!gate.allowed) return NextResponse.json({ error: "Request rate limit reached." }, { status: 429 });
   try {
     const body = await request.json();
@@ -60,12 +61,61 @@ export async function POST(request: NextRequest) {
       const best = eligible[0] || null;
       return { thresholdPct: threshold, largestTestedAmountRaw: best?.amountRaw ?? null, samplePctOfEnteredMaximum: best?.samplePct ?? null, estimatedUsdcOut: best?.outAmount ? Number(best.outAmount)/1e6 : null, method: "largest of four tested sizes; not a continuous maximum" };
     });
+    // Adaptive binary-search quote estimation. This narrows the largest tested
+    // amount under each impact threshold; it is not an exact or executable guarantee.
+    const continuousEstimates = await Promise.all([1, 5, 10].map(async thresholdPct => {
+      let low = 0n;
+      let high = BigInt(maxRaw);
+      let best: { amountRaw: string; outAmount: string; impactPct: number } | null = null;
+      const cache = new Map<string, { ok: boolean; outAmount: string | null; impactPct: number | null }>();
+      const quoteAt = async (amount: bigint) => {
+        const key = amount.toString();
+        const cached = cache.get(key);
+        if (cached) return cached;
+        const url = new URL("https://api.jup.ag/swap/v1/quote");
+        url.searchParams.set("inputMint", mint);
+        url.searchParams.set("outputMint", USDC);
+        url.searchParams.set("amount", key);
+        url.searchParams.set("slippageBps", "100");
+        url.searchParams.set("instructionVersion", "V2");
+        const response = await fetch(url, { headers: { accept: "application/json", "x-api-key": apiKey }, cache: "no-store", signal: AbortSignal.timeout(12_000) });
+        const payload: any = await response.json().catch(() => ({}));
+        const impact = Number(payload?.priceImpactPct);
+        const result = { ok: response.ok, outAmount: typeof payload?.outAmount === "string" ? payload.outAmount : null, impactPct: Number.isFinite(impact) ? impact * 100 : null };
+        cache.set(key, result);
+        return result;
+      };
+      for (let iteration = 0; iteration < 8 && low < high; iteration++) {
+        const mid = (low + high + 1n) / 2n;
+        const quote = await quoteAt(mid);
+        if (quote.ok && quote.outAmount && quote.impactPct !== null && quote.impactPct <= thresholdPct) {
+          low = mid;
+          best = { amountRaw: mid.toString(), outAmount: quote.outAmount, impactPct: quote.impactPct };
+        } else {
+          high = mid - 1n;
+        }
+      }
+      if (low > 0n && !best) {
+        const quote = await quoteAt(low);
+        if (quote.ok && quote.outAmount && quote.impactPct !== null && quote.impactPct <= thresholdPct) best = { amountRaw: low.toString(), outAmount: quote.outAmount, impactPct: quote.impactPct };
+      }
+      return {
+        thresholdPct, estimatedMaximumRaw: best?.amountRaw ?? null,
+        estimatedMaximumUi: best ? Number(best.amountRaw) / (10 ** mintInfo.decimals) : null,
+        estimatedUsdcOut: best ? Number(best.outAmount) / 1e6 : null,
+        observedImpactPct: best?.impactPct ?? null,
+        quoteCount: cache.size, iterations: 8,
+        method: "adaptive binary search over live Jupiter quotes",
+        status: best ? "estimated" : "no_qualifying_quote",
+      };
+    }));
     return NextResponse.json({
       source: "Jupiter Swap API v1 quote endpoint", observedAt: new Date().toISOString(),
       mint, decimals: mintInfo.decimals, maximumTestedRaw: maxRaw, maximumTestedUi: maxAmountUi,
       samples: quotes.map(q=>({...q, tokenUiAmount: Number(q.amountRaw)/(10**mintInfo.decimals)})),
       thresholds,
-      limitations: ["This is a four-point sampled estimate, not a mathematically exact maximum sell size.", "Jupiter priceImpactPct is converted from its fractional representation to percent.", "Quotes are indicative and do not guarantee execution; liquidity and routing can change.", "This tests the current route only and does not simulate future holder dumps or coordinated sell pressure."]
+      continuousEstimates,
+      limitations: ["The adaptive binary-search result is still an estimate from discrete live quotes, not a mathematically exact continuous maximum.", "Jupiter priceImpactPct is converted from its fractional representation to percent.", "Quotes are indicative and do not guarantee execution; liquidity and routing can change.", "This tests the current route only and does not simulate future holder dumps or coordinated sell pressure."]
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Exit capacity estimate failed.";
